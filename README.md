@@ -13,7 +13,7 @@
 
 ## Сервер
 
-Минимум: 2 vCPU, 4 ГБ RAM, 80 ГБ NVMe, Ubuntu 24.04, Docker с compose‑плагином, домен с HTTPS (nginx или Caddy перед портом 8000).
+Минимум: 2 vCPU, 4 ГБ RAM, 80 ГБ NVMe, Ubuntu 24.04, Docker с compose‑плагином, домен с HTTPS (nginx или Caddy перед портом 8010).
 
 ## Установка
 
@@ -25,14 +25,14 @@ nano .env            # SECRET_KEY, OWNER_EMAIL, OWNER_PASSWORD, PUBLIC_BASE_URL,
 docker compose up -d --build
 ```
 
-Сайт слушает `127.0.0.1:8000`. Пример nginx:
+Сайт слушает `127.0.0.1:8010` (порт меняется через `WEB_PORT`). Пример nginx:
 
 ```nginx
 server {
   server_name ways.example.com;
   client_max_body_size 250m;
   location / {
-    proxy_pass http://127.0.0.1:8000;
+    proxy_pass http://127.0.0.1:8010;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Forwarded-Proto $scheme;
@@ -41,6 +41,10 @@ server {
 ```
 
 `PUBLIC_BASE_URL` должен быть внешним https‑адресом: по нему Higgsfield скачивает загруженные кадры.
+
+## На одном сервере с CyberWays
+
+Можно. Проекты не мешают друг другу: свои контейнеры (`name: ways`), своя база и тома, своя папка `/opt/ways-app`, сайт на порту 8010 (у CyberWays 8000 и 8001). В nginx добавьте отдельный `server` для поддомена Ways. Сервер лучше от 4 vCPU и 8 ГБ RAM, а диск выбирайте с учётом роликов.
 
 ## Ключи сервисов
 
