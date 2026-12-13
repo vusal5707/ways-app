@@ -1,0 +1,48 @@
+import { useEffect } from "react";
+import { Navigate, Route, Routes } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, type Me } from "./lib/api";
+import Layout from "./components/Layout";
+import Login from "./pages/Login";
+import Home from "./pages/Home";
+import Create from "./pages/Create";
+import Library from "./pages/Library";
+import Settings from "./pages/Settings";
+import Admin from "./pages/Admin";
+
+export function useMe() {
+  return useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/api/auth/me"), retry: false, staleTime: 60_000 });
+}
+
+export default function App() {
+  const qc = useQueryClient();
+  const me = useMe();
+
+  useEffect(() => {
+    const onLogout = () => qc.setQueryData(["me"], null);
+    window.addEventListener("ways:logout", onLogout);
+    return () => window.removeEventListener("ways:logout", onLogout);
+  }, [qc]);
+
+  useEffect(() => {
+    const theme = me.data?.prefs.theme ?? "dark";
+    document.documentElement.classList.toggle("dark", theme === "dark");
+  }, [me.data?.prefs.theme]);
+
+  if (me.isLoading) return <div className="grid h-full place-items-center text-muted">Загрузка…</div>;
+  if (!me.data) return <Login />;
+  const owner = me.data.role === "owner";
+
+  return (
+    <Routes>
+      <Route element={<Layout me={me.data} />}>
+        <Route index element={<Home me={me.data} />} />
+        <Route path="create" element={<Create me={me.data} />} />
+        <Route path="library" element={<Library />} />
+        <Route path="settings" element={<Settings me={me.data} />} />
+        {owner && <Route path="admin/*" element={<Admin />} />}
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Route>
+    </Routes>
+  );
+}

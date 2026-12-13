@@ -1,0 +1,120 @@
+"""Таблицы. Всё, что принадлежит человеку, привязано к user_id — чтобы потом открыть сервис для всех
+без переделки базы."""
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from decimal import Decimal
+
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from .db import Base
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+def new_id() -> str:
+    return uuid.uuid4().hex
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(100), default="")
+    password_hash: Mapped[str] = mapped_column(String(300))
+    role: Mapped[str] = mapped_column(String(20), default="owner")  # owner | user
+    # тема, метка ИИ по умолчанию и прочие личные настройки
+    prefs: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ServiceKey(Base):
+    """Ключи внешних сервисов. Хранятся зашифрованными; наружу отдаётся только маска."""
+    __tablename__ = "service_keys"
+    service: Mapped[str] = mapped_column(String(40), primary_key=True)  # higgsfield | anthropic | openai | gemini
+    secret: Mapped[str] = mapped_column(Text)
+    hint: Mapped[str] = mapped_column(String(40), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    check_ok: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    check_message: Mapped[str] = mapped_column(Text, default="")
+
+
+class AppSetting(Base):
+    __tablename__ = "app_settings"
+    key: Mapped[str] = mapped_column(String(60), primary_key=True)
+    value: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class CatalogModel(Base):
+    """Модель Higgsfield из каталога документации: адрес запроса и JSON-схема параметров."""
+    __tablename__ = "catalog_models"
+    endpoint_id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    family: Mapped[str] = mapped_column(String(100), index=True)
+    family_name: Mapped[str] = mapped_column(String(200), default="")
+    title: Mapped[str] = mapped_column(String(300))
+    category: Mapped[str] = mapped_column(String(20), default="video")  # video | image
+    description: Mapped[str] = mapped_column(Text, default="")
+    input_schema: Mapped[dict] = mapped_column(JSON, default=dict)
+    usage_notes: Mapped[list] = mapped_column(JSON, default=list)
+    # Цена задаётся в админке: за секунду видео или за один запуск (картинки).
+    price_per_second: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
+    price_per_run: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    docs_url: Mapped[str] = mapped_column(String(400), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class Generation(Base):
+    __tablename__ = "generations"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    endpoint_id: Mapped[str] = mapped_column(String(200))
+    model_title: Mapped[str] = mapped_column(String(300), default="")
+    category: Mapped[str] = mapped_column(String(20), default="video")
+    prompt: Mapped[str] = mapped_column(Text, default="")
+    params: Mapped[dict] = mapped_column(JSON, default=dict)
+    # queued → submitted (у Higgsfield: queued/in_progress) → completed | failed | nsfw | canceled
+    status: Mapped[str] = mapped_column(String(20), default="queued", index=True)
+    request_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    status_url: Mapped[str | None] = mapped_column(String(400), nullable=True)
+    error: Mapped[str] = mapped_column(Text, default="")
+    estimated_cost: Mapped[Decimal] = mapped_column(Numeric(10, 4), default=0)
+    cost: Mapped[Decimal] = mapped_column(Numeric(10, 4), default=0)
+    files: Mapped[list] = mapped_column(JSON, default=list)  # пути в хранилище
+    ai_label: Mapped[bool] = mapped_column(Boolean, default=True)
+    favorite: Mapped[bool] = mapped_column(Boolean, default=False)
+    preset_name: Mapped[str] = mapped_column(String(100), default="")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_poll_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Preset(Base):
+    __tablename__ = "presets"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    endpoint_id: Mapped[str] = mapped_column(String(200))
+    params: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class SpendEntry(Base):
+    """Каждый потраченный доллар: генерации Higgsfield и запросы к ИИ."""
+    __tablename__ = "spend"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    service: Mapped[str] = mapped_column(String(40))
+    model: Mapped[str] = mapped_column(String(200), default="")
+    amount: Mapped[Decimal] = mapped_column(Numeric(10, 4), default=0)
+    generation_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    note: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)

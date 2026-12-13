@@ -1,0 +1,67 @@
+name: ways
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ways}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ways}
+      POSTGRES_DB: ${POSTGRES_DB:-ways}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ways}"]
+      interval: 5s
+      retries: 10
+  migrate:
+    build: .
+    restart: "no"
+    command: alembic upgrade head
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
+  # сайт и API; наружу — только на localhost, перед ним ставится nginx/Caddy с HTTPS
+  web:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - media:/app/media
+      - state:/app/state
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8010}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+  # фоновая обработка генераций
+  worker:
+    build: .
+    restart: unless-stopped
+    command: python -m app.worker
+    env_file: .env
+    volumes:
+      - media:/app/media
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+  # Обновление по кнопке в админке. Docker доступен только этому контейнеру; сайт лишь оставляет запрос
+  # в томе state. Каталог приложения монтируется по тому же пути, что на сервере (APP_DIR).
+  updater:
+    build: ./deploy/updater
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      APP_DIR: ${APP_DIR:-/opt/ways-app}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - .:${APP_DIR:-/opt/ways-app}
+      - state:/app/state
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  pgdata:
+  media:
+  state:
