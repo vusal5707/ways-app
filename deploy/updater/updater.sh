@@ -157,6 +157,20 @@ build_and_start() {
     healthy
 }
 
+# После удачного обновления убираем то, что копится от сборки к сборке: кэш сборки Docker
+# (оставляем последний 1 ГБ) и старые образы без имени. Работающие образы, база (тома) и ролики не трогаются.
+# Ошибка очистки не считается ошибкой обновления.
+cleanup_docker() {
+    before="$(df -Pm "$DIR" 2>/dev/null | awk 'NR==2{print $4}')"
+    # 1 ГБ самого свежего кэша оставляем, чтобы следующая сборка не шла с нуля
+    docker builder prune -af --keep-storage 1g >> "$LOG" 2>&1 || docker builder prune -af >> "$LOG" 2>&1 || true
+    docker image prune -f >> "$LOG" 2>&1 || true
+    after="$(df -Pm "$DIR" 2>/dev/null | awk 'NR==2{print $4}')"
+    if [ -n "$before" ] && [ -n "$after" ]; then
+        log "Очистка: свободно на диске $((after / 1024)),$(( (after % 1024) * 10 / 1024 )) ГБ (освобождено $(( (after - before) )) МБ)"
+    fi
+}
+
 update() { # by
     started="$(now)"
     from="$(current_commit)"
@@ -204,6 +218,7 @@ update() { # by
     if sync_code "$WORK/new" && build_and_start; then
         printf '%s\n' "$to" > "$DIR/.deployed-commit"
         rm -rf "$WORK"
+        cleanup_docker
         log "Готово"
         status ok done "Обновлено до ${to%"${to#???????}"}" "$from" "$to" "$started"
         check
