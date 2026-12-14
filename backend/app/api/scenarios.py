@@ -57,6 +57,10 @@ def clean_trigger(trigger: dict) -> dict:
     if kind not in scenarios.TRIGGERS:
         raise HTTPException(400, "Неизвестный триггер")
     out = dict(trigger)
+    if "pos" in out:
+        out["pos"] = _pos(out["pos"])
+    if "start" in out:
+        out["start"] = str(out["start"])[:16] if out["start"] else None
     try:
         publishing.ZoneInfo(str(out.get("timezone") or "UTC"))
     except Exception:  # noqa: BLE001
@@ -109,8 +113,38 @@ def clean_steps(steps: list[dict]) -> list[dict]:
         config = s.get("config") or {}
         if not isinstance(config, dict) or len(json.dumps(config, ensure_ascii=False)) > CONFIG_MAX_BYTES:
             raise HTTPException(400, "Слишком большие настройки шага")
-        out.append({"id": str(s.get("id") or new_id()[:8])[:16], "type": kind, "config": config})
+        step = {"id": str(s.get("id") or new_id()[:8])[:16], "type": kind, "config": config}
+        if "pos" in s:
+            step["pos"] = _pos(s.get("pos"))
+        for branch in ("next", "else") if kind == "condition" else ("next",):
+            if branch in s:
+                step[branch] = str(s[branch])[:16] if s[branch] else None
+        out.append(step)
+    if len({x["id"] for x in out}) != len(out):
+        raise HTTPException(400, "У шагов повторяются id")
     return out
+
+
+def _pos(raw) -> dict:
+    try:
+        return {"x": max(-20000.0, min(20000.0, float(raw["x"]))), "y": max(-20000.0, min(20000.0, float(raw["y"])))}
+    except (TypeError, KeyError, ValueError):
+        return {"x": 0.0, "y": 0.0}
+
+
+def clean_graph(trigger: dict, steps: list[dict]) -> None:
+    """Связи конструктора: ведут только к существующим шагам и без петель."""
+    ids = {x["id"] for x in steps}
+    if "start" in trigger and trigger["start"] not in ids:
+        trigger["start"] = None
+    for x in steps:
+        for branch in ("next", "else"):
+            if x.get(branch) and x[branch] not in ids:
+                x[branch] = None
+            if x.get(branch) == x["id"]:
+                raise HTTPException(400, "Шаг не может вести сам в себя")
+    if scenarios.find_cycle(trigger, steps):
+        raise HTTPException(400, "В связях получилась петля — уберите связь, которая ведёт назад")
 
 
 def clean_limits(limits: dict) -> dict:
@@ -211,11 +245,15 @@ async def patch_scenario(scenario_id: str, data: PatchIn, user: User = Depends(c
             sc.state = state
         sc.trigger = trigger
         retime = True
+    if data.trigger is not None or data.steps is not None:
+        trigger, steps = dict(sc.trigger or {}), [dict(x) for x in sc.steps or []]
+        clean_graph(trigger, steps)
+        sc.trigger, sc.steps = trigger, steps
     if data.enabled is not None and data.enabled != sc.enabled:
         if data.enabled:
             clean_trigger(sc.trigger or {})
-            if not sc.steps:
-                raise HTTPException(400, "Добавьте хотя бы один шаг")
+            if not sc.steps or not scenarios.start_id(sc):
+                raise HTTPException(400, "Добавьте хотя бы один шаг и соедините его с триггером")
         sc.enabled = data.enabled
         retime = True
     if retime:
@@ -246,9 +284,19 @@ async def delete_scenario(scenario_id: str, user: User = Depends(current_user),
 async def duplicate_scenario(scenario_id: str, user: User = Depends(current_user),
                              session: AsyncSession = Depends(get_session)):
     sc = await _own(session, user, scenario_id)
+    ids = {x["id"]: new_id()[:8] for x in sc.steps or []}
+    steps = []
+    for x in sc.steps or []:
+        step = dict(x, id=ids[x["id"]])
+        for branch in ("next", "else"):
+            if step.get(branch):
+                step[branch] = ids.get(step[branch])
+        steps.append(step)
+    trigger = dict(sc.trigger or {})
+    if trigger.get("start"):
+        trigger["start"] = ids.get(trigger["start"])
     copy = Scenario(id=new_id(), user_id=user.id, name=f"{sc.name} (копия)"[:200], description=sc.description,
-                    template=sc.template, enabled=False, trigger=dict(sc.trigger or {}),
-                    steps=[dict(s, id=new_id()[:8]) for s in sc.steps or []], limits=dict(sc.limits or {}),
+                    template=sc.template, enabled=False, trigger=trigger, steps=steps, limits=dict(sc.limits or {}),
                     state={"token": secrets.token_urlsafe(18)})
     session.add(copy)
     await session.commit()
@@ -279,8 +327,8 @@ async def run_now(scenario_id: str, data: RunIn, user: User = Depends(current_us
     sc = await _own(session, user, scenario_id)
     if await stopped(session):
         raise HTTPException(409, "Включён «Стоп всё» — сценарии не запускаются")
-    if not sc.steps:
-        raise HTTPException(400, "В сценарии нет шагов")
+    if not sc.steps or not scenarios.start_id(sc):
+        raise HTTPException(400, "В сценарии нет шагов или первый шаг не соединён с триггером")
     if data.link and not data.link.lower().startswith(("http://", "https://")):
         raise HTTPException(400, "Ссылка должна начинаться с http:// или https://")
     payload = {k: v.strip() for k, v in data.model_dump(exclude={"force"}).items() if v.strip()}
@@ -321,7 +369,14 @@ async def _own_run(session: AsyncSession, user: User, run_id: str) -> ScenarioRu
 async def get_run(run_id: str, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
     run = await _own_run(session, user, run_id)
     sc = await session.get(Scenario, run.scenario_id)
-    steps = [{"type": s.get("type"), "title": scenarios.STEPS.get(s.get("type"), "")} for s in (sc.steps if sc else [])]
+    steps = [{"id": s.get("id"), "type": s.get("type"), "title": scenarios.STEPS.get(s.get("type"), "")}
+             for s in (sc.steps if sc else [])]
+    path = (run.vars or {}).get("_path")
+    if path is not None and sc is not None and scenarios.is_graph(sc):
+        # в сценарии с ветками показываем только пройденные шаги и текущий, по порядку прохождения
+        by_id = {s["id"]: s for s in steps}
+        order = [*path, *([run.vars.get("_at")] if run.vars.get("_at") else [])]
+        steps = [by_id[i] for i in order if i in by_id]
     return scenarios.run_view(run, full=True) | {"scenario_name": sc.name if sc else "", "steps": steps}
 
 

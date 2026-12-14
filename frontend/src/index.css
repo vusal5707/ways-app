@@ -219,3 +219,24 @@ input[type="range"] { accent-color: var(--color-accent); width: 100%; }
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important;
     transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+
+/* холст сценариев (React Flow) в цветах приложения */
+.react-flow {
+  --xy-background-color: transparent;
+  --xy-background-pattern-dots-color-default: var(--border-strong);
+  --xy-edge-stroke-default: color-mix(in srgb, var(--color-accent) 70%, var(--muted));
+  --xy-edge-stroke-selected-default: var(--color-accent-strong);
+  --xy-connectionline-stroke-default: var(--color-accent);
+  --xy-controls-button-background-color-default: var(--surface);
+  --xy-controls-button-background-color-hover-default: var(--surface-2);
+  --xy-controls-button-color-default: var(--text);
+  --xy-controls-button-border-color-default: var(--border);
+  --xy-minimap-background-color-default: var(--surface-2);
+  --xy-node-boxshadow-selected-default: none;
+}
+.react-flow .react-flow__controls { border-radius: 12px; overflow: hidden; border: 1px solid var(--border); box-shadow: none; }
+.react-flow .react-flow__edge-path { cursor: pointer; }
+.flow-handle { width: 12px !important; height: 12px !important; background: var(--surface) !important; border: 2px solid var(--color-accent) !important; }
+.flow-handle.flow-yes { border-color: #22c55e !important; }
+.flow-handle.flow-no { border-color: #f43f5e !important; }
+.flow-handle:hover { background: var(--color-accent) !important; }
