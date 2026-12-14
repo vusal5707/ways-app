@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link2, Loader2, RotateCcw, Scissors, Trash2, Upload, X } from "lucide-react";
+import { FileVideo, Link2, Loader2, Scissors, Upload } from "lucide-react";
 import clsx from "clsx";
 import { toast } from "sonner";
-import { api, usd, type Job } from "../lib/api";
-import { Media } from "../components/GenCard";
+import { api, type Job } from "../lib/api";
+import JobCard from "../components/JobCard";
+import { EmptyState, PageHeader, Progress, SkeletonRows, stagger } from "../components/ui";
 
 const LAYOUTS = [
   { id: "crop", label: "Заполнить 9:16", hint: "Обрезать по бокам — для говорящей головы" },
@@ -12,11 +13,7 @@ const LAYOUTS = [
   { id: "original", label: "Как в исходнике", hint: "Без смены формата" },
 ];
 
-const JOB_STATUS: Record<string, string> = {
-  queued: "В очереди", running: "В работе", completed: "Готово", failed: "Ошибка", canceled: "Отменено",
-};
-
-function uploadWithProgress(file: File, onProgress: (ratio: number) => void): Promise<{ key: string; name: string }> {
+export function uploadWithProgress(file: File, onProgress: (ratio: number) => void): Promise<{ key: string; name: string }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     const form = new FormData();
@@ -32,78 +29,6 @@ function uploadWithProgress(file: File, onProgress: (ratio: number) => void): Pr
     xhr.onerror = () => reject(new Error("Связь прервалась во время загрузки"));
     xhr.send(form);
   });
-}
-
-function JobCard({ job }: { job: Job }) {
-  const qc = useQueryClient();
-  const refresh = () => qc.invalidateQueries({ queryKey: ["jobs", "clips"] });
-  const onErr = (e: unknown) => toast.error((e as Error).message);
-  const cancel = useMutation({ mutationFn: () => api(`/api/jobs/${job.id}/cancel`, { method: "POST" }), onSuccess: refresh, onError: onErr });
-  const retry = useMutation({ mutationFn: () => api(`/api/jobs/${job.id}/retry`, { method: "POST" }), onSuccess: refresh, onError: onErr });
-  const remove = useMutation({
-    mutationFn: (withVideos: boolean) => api(`/api/jobs/${job.id}?with_videos=${withVideos}`, { method: "DELETE" }),
-    onSuccess: () => { toast.success("Удалено"); refresh(); qc.invalidateQueries({ queryKey: ["library"] }); },
-    onError: onErr,
-  });
-  const active = job.status === "queued" || job.status === "running";
-  const source = job.title || (job.options.url as string) || "Загруженный файл";
-
-  return (
-    <div className="card space-y-3 p-4">
-      <div className="flex flex-wrap items-start gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-medium" title={source}>{source}</div>
-          <div className="text-xs text-muted">
-            {JOB_STATUS[job.status] ?? job.status}
-            {active && job.stage ? ` · ${job.stage}` : ""}
-            {job.cost > 0 ? ` · ${usd(job.cost)}` : ""}
-          </div>
-        </div>
-        {active && (
-          <button className="btn btn-ghost" disabled={cancel.isPending || job.cancel_requested} onClick={() => cancel.mutate()}>
-            <X size={14} /> {job.cancel_requested ? "Отменяю…" : "Отменить"}
-          </button>
-        )}
-        {job.status === "failed" && (
-          <button className="btn btn-ghost" disabled={retry.isPending} onClick={() => retry.mutate()}>
-            <RotateCcw size={14} /> Повторить
-          </button>
-        )}
-        {!active && (
-          <button className="btn btn-ghost text-danger" title="Удалить задачу"
-                  onClick={() => {
-                    if (!confirm("Удалить задачу?")) return;
-                    const withVideos = (job.clips?.length ?? 0) > 0 && confirm("Удалить и готовые ролики из библиотеки? «Отмена» — оставить ролики.");
-                    remove.mutate(withVideos);
-                  }}>
-            <Trash2 size={14} />
-          </button>
-        )}
-      </div>
-      {active && (
-        <div className="h-1.5 overflow-hidden rounded-full bg-surface-2">
-          <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${Math.max(3, job.progress)}%` }} />
-        </div>
-      )}
-      {job.error && job.status !== "canceled" && <div className="text-sm text-danger">{job.error}</div>}
-      {!!job.clips?.length && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-          {job.clips.map((g) => (
-            <div key={g.id} className="overflow-hidden rounded-xl border border-line">
-              <div className="bg-black"><Media gen={g} controls className="aspect-[9/16] object-contain" /></div>
-              <div className="space-y-1 p-2">
-                <div className="line-clamp-2 text-sm">{g.prompt}</div>
-                <div className="text-xs text-muted">
-                  {Number(g.params.score ?? 0)}/10 · {Math.round(Number(g.params.end) - Number(g.params.start))} с
-                </div>
-                {!!g.params.reason && <div className="line-clamp-3 text-xs text-muted">{String(g.params.reason)}</div>}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
 }
 
 export default function Clips() {
@@ -155,12 +80,10 @@ export default function Clips() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
-      <div>
-        <h1 className="flex items-center gap-2 text-xl font-semibold"><Scissors size={20} /> Нарезка длинного видео</h1>
-        <p className="text-sm text-muted">ИИ найдёт лучшие моменты и сделает из них вертикальные ролики с субтитрами.</p>
-      </div>
+      <PageHeader title="Нарезка длинного видео"
+                  subtitle="ИИ найдёт лучшие моменты и сделает из них вертикальные ролики с субтитрами." />
 
-      <div className="card space-y-4 p-4">
+      <div className="card reveal space-y-5 p-5" style={stagger(0)}>
         <div className="flex gap-2">
           <button className={clsx("chip", mode === "url" && "chip-on")} onClick={() => setMode("url")}><Link2 size={14} /> Ссылка</button>
           <button className={clsx("chip", mode === "file" && "chip-on")} onClick={() => setMode("file")}><Upload size={14} /> Файл</button>
@@ -174,8 +97,14 @@ export default function Clips() {
         ) : (
           <div className="flex flex-wrap items-center gap-3">
             <input ref={fileRef} type="file" accept="video/*" className="hidden" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-            <button className="btn btn-ghost" onClick={() => fileRef.current?.click()}><Upload size={14} /> Выбрать видео</button>
-            <span className="truncate text-sm text-muted">{file ? `${file.name} · ${(file.size / 1024 ** 2).toFixed(0)} МБ` : "до 8 ГБ"}</span>
+            <button className="flex w-full items-center gap-3 rounded-xl border border-dashed border-line-strong p-4 text-left transition hover:border-accent/60"
+                    onClick={() => fileRef.current?.click()}>
+              <span className="grid h-10 w-10 place-items-center rounded-xl bg-accent/12 text-accent-strong"><FileVideo size={18} /></span>
+              <span className="min-w-0">
+                <span className="block truncate text-sm">{file ? file.name : "Выбрать видео"}</span>
+                <span className="block text-xs text-muted">{file ? `${(file.size / 1024 ** 2).toFixed(0)} МБ` : "mp4, mov, webm, mkv — до 8 ГБ"}</span>
+              </span>
+            </button>
           </div>
         )}
 
@@ -210,21 +139,28 @@ export default function Clips() {
         </div>
 
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={subtitles} onChange={(e) => setSubtitles(e.target.checked)} /> Субтитры по словам
+          <input type="checkbox" className="accent-[var(--color-accent)]" checked={subtitles} onChange={(e) => setSubtitles(e.target.checked)} /> Субтитры по словам
         </label>
 
         <div className="flex flex-wrap items-center gap-3">
           <button className="btn btn-primary" disabled={!ready || start.isPending} onClick={() => start.mutate()}>
             {start.isPending ? <Loader2 size={16} className="animate-spin" /> : <Scissors size={16} />} Нарезать
           </button>
-          {uploadProgress !== null && <span className="text-sm text-muted">Загрузка: {Math.round(uploadProgress * 100)}%</span>}
+          {uploadProgress !== null && (
+            <span className="flex w-40 items-center gap-2 text-xs text-muted">
+              <Progress value={uploadProgress * 100} className="flex-1" /> {Math.round(uploadProgress * 100)}%
+            </span>
+          )}
           <span className="text-xs text-muted">Распознавание речи ≈ $0.36 за час видео + запрос к ИИ</span>
         </div>
       </div>
 
       <div className="space-y-3">
-        {jobs.data?.items.map((j) => <JobCard key={j.id} job={j} />)}
-        {jobs.data && !jobs.data.items.length && <div className="text-sm text-muted">Пока нет задач</div>}
+        {!jobs.data ? <SkeletonRows count={2} /> : jobs.data.items.length ? (
+          jobs.data.items.map((j, i) => <JobCard key={j.id} job={j} i={i} queryKey={["jobs", "clips"]} />)
+        ) : (
+          <EmptyState icon={Scissors} title="Пока нет нарезок" text="Дайте ссылку на YouTube или загрузите запись эфира, подкаста, вебинара." />
+        )}
       </div>
     </div>
   );

@@ -110,6 +110,7 @@ export type Job = {
   created_at: string;
   finished_at: string | null;
   clips?: Generation[];
+  scenes?: { total: number; done: number; failed: number };
 };
 
 export type KeyInfo = {

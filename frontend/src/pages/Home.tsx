@@ -1,26 +1,35 @@
 import { Link } from "react-router-dom";
-import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { AlertTriangle, ArrowRight, CalendarDays, CheckCircle2, CircleDollarSign, Film, KeyRound, Sparkles } from "lucide-react";
 import clsx from "clsx";
 import { usd, type Generation, type KeyInfo, type Me } from "../lib/api";
 import { useDashboard } from "../components/Layout";
 import GenCard from "../components/GenCard";
-
-function Tile({ title, value, sub, warn }: { title: string; value: string; sub?: string; warn?: boolean }) {
-  return (
-    <div className="card p-4">
-      <div className="text-xs text-muted">{title}</div>
-      <div className={clsx("mt-1 text-2xl font-semibold", warn && "text-danger")}>{value}</div>
-      {sub && <div className="mt-1 text-xs text-muted">{sub}</div>}
-    </div>
-  );
-}
+import { EmptyState, Skeleton, SkeletonCards, StatTile, stagger } from "../components/ui";
 
 function Meter({ used, limit }: { used: number; limit: number | null }) {
   if (!limit) return null;
   const pct = Math.min(100, (used / limit) * 100);
   return (
-    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-2">
-      <div className={clsx("h-full rounded-full", pct > 90 ? "bg-danger" : "bg-accent")} style={{ width: `${pct}%` }} />
+    <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-surface-3">
+      <div className={clsx("h-full rounded-full transition-[width] duration-1000 ease-out", pct > 90 ? "bg-danger" : "bg-gradient-to-r from-accent to-accent-2")}
+           style={{ width: `${pct}%` }} />
+    </div>
+  );
+}
+
+function greeting() {
+  const h = new Date().getHours();
+  return h < 5 ? "Доброй ночи" : h < 12 ? "Доброе утро" : h < 18 ? "Добрый день" : "Добрый вечер";
+}
+
+function HomeSkeleton() {
+  return (
+    <div className="mx-auto max-w-7xl space-y-6">
+      <Skeleton className="h-8 w-64" />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-28 !rounded-2xl" />)}</div>
+      <Skeleton className="h-64 !rounded-2xl" />
+      <SkeletonCards count={4} masonry />
     </div>
   );
 }
@@ -34,7 +43,7 @@ export default function Home({ me }: { me: Me }) {
     recent: Generation[];
     keys?: KeyInfo[];
   };
-  if (!d) return <div className="text-muted">Загрузка…</div>;
+  if (!d) return <HomeSkeleton />;
   const done = d.counts.completed ?? 0;
   const active = (d.counts.queued ?? 0) + (d.counts.submitted ?? 0);
   const failed = (d.counts.failed ?? 0) + (d.counts.nsfw ?? 0);
@@ -42,62 +51,79 @@ export default function Home({ me }: { me: Me }) {
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold">Привет{me.name ? `, ${me.name}` : ""}</h1>
-        <p className="text-sm text-muted">Сводка по роликам и расходам</p>
+      <div className="flex flex-wrap items-end gap-4">
+        <div className="min-w-0 flex-1">
+          <p className="text-sm text-muted">{new Date().toLocaleDateString("ru", { weekday: "long", day: "numeric", month: "long" })}</p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight md:text-3xl">
+            {greeting()}{me.name ? <>, <span className="text-gradient">{me.name}</span></> : null}
+          </h1>
+        </div>
+        <Link to="/create" className="btn btn-primary"><Sparkles size={16} /> Новый ролик</Link>
       </div>
 
       {me.role === "owner" && missingKeys.length > 0 && (
-        <Link to="/admin/keys" className="card block border-amber-500/40 p-4 text-sm">
-          Нужно настроить ключи: {missingKeys.map((k) => k.name).join(", ")} →
+        <Link to="/admin/keys"
+              className="card reveal group flex items-center gap-3 border-warn/40 bg-warn/5 p-4 text-sm hover:border-warn/70">
+          <span className="grid h-8 w-8 place-items-center rounded-lg bg-warn/15 text-warn"><KeyRound size={16} /></span>
+          <span className="flex-1">Нужно настроить ключи: <b>{missingKeys.map((k) => k.name).join(", ")}</b></span>
+          <ArrowRight size={16} className="text-muted transition-transform group-hover:translate-x-1" />
         </Link>
       )}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="card p-4">
-          <div className="text-xs text-muted">Расход сегодня</div>
-          <div className="mt-1 text-2xl font-semibold">{usd(d.budget.today)}</div>
-          <div className="text-xs text-muted">из {usd(d.budget.daily_limit)}</div>
+        <StatTile i={0} icon={CircleDollarSign} title="Расход сегодня" value={usd(d.budget.today)} sub={`из ${usd(d.budget.daily_limit)}`}>
           <Meter used={d.budget.today} limit={d.budget.daily_limit} />
-        </div>
-        <div className="card p-4">
-          <div className="text-xs text-muted">Расход за месяц</div>
-          <div className="mt-1 text-2xl font-semibold">{usd(d.budget.month)}</div>
-          <div className="text-xs text-muted">из {usd(d.budget.monthly_limit)}</div>
+        </StatTile>
+        <StatTile i={1} icon={CalendarDays} title="За месяц" value={usd(d.budget.month)} sub={`из ${usd(d.budget.monthly_limit)}`}>
           <Meter used={d.budget.month} limit={d.budget.monthly_limit} />
-        </div>
-        <Tile title="Готовых роликов" value={String(done)} sub={active ? `в работе: ${active}` : undefined} />
-        <Tile title="Ошибок" value={String(failed)} warn={failed > 0} />
+        </StatTile>
+        <StatTile i={2} icon={CheckCircle2} tone="ok" title="Готовых роликов" value={done}
+                  sub={active ? <span className="inline-flex items-center gap-1.5"><span className="dot dot-live bg-warn" /> в работе: {active}</span> : "всё готово"} />
+        <StatTile i={3} icon={AlertTriangle} tone={failed ? "danger" : "accent"} title="Ошибок" value={failed}
+                  sub={failed ? <Link to="/library" className="hover:text-main">посмотреть →</Link> : "без ошибок"} />
       </div>
 
-      <div className="card p-4">
-        <div className="mb-3 text-sm font-medium">Расход за 30 дней, $</div>
-        <div className="h-48">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={d.spend_by_day}>
-              <XAxis dataKey="date" tickFormatter={(v: string) => v.slice(5)} tick={{ fontSize: 11, fill: "var(--muted)" }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} axisLine={false} tickLine={false} width={40} />
-              <Tooltip cursor={{ fill: "var(--surface-2)" }}
-                       contentStyle={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 10 }}
-                       formatter={(v) => usd(Number(v))} />
-              <Bar dataKey="amount" fill="#8b5cf6" maxBarSize={28} radius={[4, 4, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
+      <div className="card reveal p-5" style={stagger(4)}>
+        <div className="mb-4 flex items-baseline justify-between">
+          <div className="text-sm font-medium">Расход за 30 дней</div>
+          <div className="text-xs text-muted tabular-nums">всего {usd(d.spend_by_day.reduce((a, x) => a + x.amount, 0))}</div>
         </div>
-        {!d.spend_by_day.length && <div className="-mt-28 mb-20 text-center text-sm text-muted">Расходов пока нет</div>}
+        <div className="relative h-52">
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={d.spend_by_day} margin={{ left: -12, right: 4, top: 4 }}>
+              <defs>
+                <linearGradient id="spend" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#8b5cf6" stopOpacity={0.45} />
+                  <stop offset="100%" stopColor="#8b5cf6" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" />
+              <XAxis dataKey="date" tickFormatter={(v: string) => v.slice(5)} tick={{ fontSize: 11, fill: "var(--muted)" }} axisLine={false} tickLine={false} />
+              <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} axisLine={false} tickLine={false} width={44} />
+              <Tooltip cursor={{ stroke: "var(--border-strong)" }}
+                       contentStyle={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 12, color: "var(--text)" }}
+                       formatter={(v) => [usd(Number(v)), "Расход"]} />
+              <Area type="monotone" dataKey="amount" stroke="#a78bfa" strokeWidth={2} fill="url(#spend)"
+                    animationDuration={900} dot={false} activeDot={{ r: 4, fill: "#a78bfa", stroke: "var(--surface)" }} />
+            </AreaChart>
+          </ResponsiveContainer>
+          {!d.spend_by_day.length && <div className="absolute inset-0 grid place-items-center text-sm text-muted">Расходов пока нет</div>}
+        </div>
       </div>
 
       <div>
         <div className="mb-3 flex items-center justify-between">
           <div className="text-sm font-medium">Последние ролики</div>
-          <Link to="/library" className="text-xs text-muted hover:text-main">Все →</Link>
+          <Link to="/library" className="group inline-flex items-center gap-1 text-xs text-muted hover:text-main">
+            Все <ArrowRight size={12} className="transition-transform group-hover:translate-x-0.5" />
+          </Link>
         </div>
-        <div className="masonry">{d.recent.map((g) => <GenCard key={g.id} gen={g} />)}</div>
-        {!d.recent.length && (
-          <div className="card p-10 text-center">
-            <div className="mb-3 text-muted">Роликов пока нет</div>
-            <Link to="/create" className="btn btn-primary">Создать первый</Link>
-          </div>
+        {d.recent.length ? (
+          <div className="masonry">{d.recent.map((g, i) => <GenCard key={g.id} gen={g} i={i} />)}</div>
+        ) : (
+          <EmptyState icon={Film} title="Роликов пока нет" text="Опишите идею — ИИ поможет с промптом, а Higgsfield сделает ролик.">
+            <Link to="/create" className="btn btn-primary"><Sparkles size={16} /> Создать первый</Link>
+          </EmptyState>
         )}
       </div>
     </div>

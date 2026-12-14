@@ -1,7 +1,9 @@
 import { useEffect } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Toaster } from "sonner";
 import { api, type Me } from "./lib/api";
+import { Logo } from "./components/ui";
 import Layout from "./components/Layout";
 import Login from "./pages/Login";
 import Home from "./pages/Home";
@@ -27,24 +29,37 @@ export default function App() {
 
   useEffect(() => {
     const theme = me.data?.prefs.theme ?? "dark";
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#08080a" : "#f6f6f8");
     document.documentElement.classList.toggle("dark", theme === "dark");
   }, [me.data?.prefs.theme]);
 
-  if (me.isLoading) return <div className="grid h-full place-items-center text-muted">Загрузка…</div>;
-  if (!me.data) return <Login />;
+  const theme = me.data?.prefs.theme ?? "dark";
+  const toaster = <Toaster position="top-center" richColors theme={theme} closeButton />;
+
+  if (me.isLoading) {
+    return (
+      <div className="grid h-full place-items-center">
+        <div className="animate-pulse"><Logo size={44} /></div>
+      </div>
+    );
+  }
+  if (!me.data) return <>{toaster}<Login /></>;
   const owner = me.data.role === "owner";
 
   return (
-    <Routes>
-      <Route element={<Layout me={me.data} />}>
-        <Route index element={<Home me={me.data} />} />
-        <Route path="create" element={<Create me={me.data} />} />
-        <Route path="clips" element={<Clips />} />
-        <Route path="library" element={<Library />} />
-        <Route path="settings" element={<Settings me={me.data} />} />
-        {owner && <Route path="admin/*" element={<Admin />} />}
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Route>
-    </Routes>
+    <>
+      {toaster}
+      <Routes>
+        <Route element={<Layout me={me.data} />}>
+          <Route index element={<Home me={me.data} />} />
+          <Route path="create" element={<Create me={me.data} />} />
+          <Route path="clips" element={<Clips />} />
+          <Route path="library" element={<Library />} />
+          <Route path="settings" element={<Settings me={me.data} />} />
+          {owner && <Route path="admin/*" element={<Admin />} />}
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Routes>
+    </>
   );
 }

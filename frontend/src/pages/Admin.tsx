@@ -1,27 +1,32 @@
 import { useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Loader2, RefreshCw, Trash2, XCircle } from "lucide-react";
+import { Activity, Bot, CalendarDays, CheckCircle2, CircleDollarSign, Cpu, Download, HardDrive, KeyRound, Layers, Loader2, RefreshCw, Timer, Trash2, Wallet, XCircle } from "lucide-react";
+import { motion } from "motion/react";
 import clsx from "clsx";
 import { toast } from "sonner";
 import { api, usd, type BudgetSummary, type KeyInfo, type ModelSummary, type StopState } from "../lib/api";
 import { StopButton } from "../components/Layout";
+import { PageHeader, Progress, SkeletonRows, StatTile, stagger } from "../components/ui";
 
 const TABS = [
-  { to: "system", label: "Состояние" },
-  { to: "keys", label: "Ключи" },
-  { to: "ai", label: "Модели ИИ" },
-  { to: "budget", label: "Бюджет" },
-  { to: "catalog", label: "Каталог Higgsfield" },
-  { to: "update", label: "Обновление" },
+  { to: "system", label: "Состояние", icon: Activity },
+  { to: "keys", label: "Ключи", icon: KeyRound },
+  { to: "ai", label: "Модели ИИ", icon: Bot },
+  { to: "budget", label: "Бюджет", icon: Wallet },
+  { to: "catalog", label: "Каталог Higgsfield", icon: Layers },
+  { to: "update", label: "Обновление", icon: Download },
 ];
 
 const err = (e: unknown) => toast.error((e as Error).message);
 const fmtBytes = (n: number) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} ГБ` : `${(n / 1e6).toFixed(0)} МБ`);
 
 function StatusDot({ ok }: { ok: boolean | null }) {
-  return <span className={clsx("dot", ok === null ? "bg-zinc-500" : ok ? "bg-emerald-500" : "bg-danger")} />;
+  return <span className={clsx("dot", ok === null ? "bg-zinc-500" : ok ? "bg-ok dot-live" : "bg-danger")}
+               style={ok ? { boxShadow: "0 0 10px rgba(16,185,129,.7)" } : ok === false ? { boxShadow: "0 0 10px rgba(244,63,94,.6)" } : undefined} />;
 }
+
+const Loading = () => <SkeletonRows count={4} />;
 
 // ------------------------------------------------------------------ состояние
 function System() {
@@ -31,12 +36,15 @@ function System() {
                          storage: { total: number; free: number; used_by_media: number } }>("/api/admin/system"),
   });
   const s = sys.data;
-  if (!s) return <div className="text-muted">Загрузка…</div>;
+  if (!s) return <Loading />;
   const freePct = s.storage.total ? (s.storage.free / s.storage.total) * 100 : 0;
   return (
     <div className="space-y-4">
-      <div className="card flex flex-wrap items-center gap-4 p-4">
-        <div className="flex-1">
+      <div className={clsx("card reveal flex flex-wrap items-center gap-4 p-5", s.stop.stop_all && "border-danger/40 bg-danger/5")}>
+        <span className={clsx("grid h-10 w-10 place-items-center rounded-xl", s.stop.stop_all ? "bg-danger/15 text-danger" : "bg-ok/12 text-ok")}>
+          <Activity size={18} />
+        </span>
+        <div className="min-w-0 flex-1">
           <div className="font-medium">{s.stop.stop_all ? "Всё остановлено" : "Сервис работает"}</div>
           <div className="text-sm text-muted">
             {s.stop.stop_all ? `Остановил ${s.stop.stopped_by} ${s.stop.stopped_at ? new Date(s.stop.stopped_at).toLocaleString("ru") : ""}. Уже идущие генерации доделываются, новые не запускаются.`
@@ -46,20 +54,21 @@ function System() {
         <StopButton stop={s.stop} />
       </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <div className="card p-4">
-          <div className="flex items-center gap-2 font-medium"><StatusDot ok={s.worker.alive} /> Обработчик генераций</div>
-          <div className="mt-1 text-sm text-muted">{s.worker.alive ? "работает" : "не отвечает — проверьте контейнер worker"}</div>
+        <div className="card reveal p-4" style={stagger(1)}>
+          <div className="flex items-center gap-2 text-sm font-medium"><Cpu size={15} className="text-muted" /> Обработчик генераций <span className="flex-1" /><StatusDot ok={s.worker.alive} /></div>
+          <div className="mt-2 text-sm text-muted">{s.worker.alive ? "работает" : "не отвечает — проверьте контейнер worker"}</div>
         </div>
-        <div className="card p-4">
-          <div className="flex items-center gap-2 font-medium"><StatusDot ok={freePct > 10} /> Диск сервера</div>
-          <div className="mt-1 text-sm text-muted">
-            свободно {fmtBytes(s.storage.free)} из {fmtBytes(s.storage.total)} · видео занимают {fmtBytes(s.storage.used_by_media)}
+        <div className="card reveal p-4" style={stagger(2)}>
+          <div className="flex items-center gap-2 text-sm font-medium"><HardDrive size={15} className="text-muted" /> Диск сервера <span className="flex-1" /><StatusDot ok={freePct > 10} /></div>
+          <div className="mt-2 text-sm text-muted">
+            свободно {fmtBytes(s.storage.free)} из {fmtBytes(s.storage.total)} · видео {fmtBytes(s.storage.used_by_media)}
           </div>
+          <Progress className="mt-3" value={100 - freePct} tone={freePct <= 10 ? "danger" : undefined} />
         </div>
-        {s.keys.map((k) => (
-          <div key={k.service} className="card p-4">
-            <div className="flex items-center gap-2 font-medium"><StatusDot ok={k.set ? k.check_ok : false} /> {k.name}</div>
-            <div className="mt-1 text-sm text-muted">{!k.set ? "ключ не задан" : k.check_message || "не проверен"}</div>
+        {s.keys.map((k, i) => (
+          <div key={k.service} className="card reveal p-4" style={stagger(i + 3)}>
+            <div className="flex items-center gap-2 text-sm font-medium"><KeyRound size={15} className="text-muted" /> {k.name} <span className="flex-1" /><StatusDot ok={k.set ? k.check_ok : false} /></div>
+            <div className={clsx("mt-2 truncate text-sm", k.set && k.check_ok === false ? "text-danger" : "text-muted")}>{!k.set ? "ключ не задан" : k.check_message || "не проверен"}</div>
           </div>
         ))}
       </div>
@@ -104,8 +113,9 @@ function Keys() {
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted">Ключи хранятся в базе в зашифрованном виде и не показываются целиком. Никогда не отправляйте их в чат.</p>
-      {keys.data?.map((k) => (
-        <div key={k.service} className="card space-y-3 p-4">
+      {!keys.data && <Loading />}
+      {keys.data?.map((k, i) => (
+        <div key={k.service} className="card reveal space-y-3 p-4" style={stagger(i)}>
           <div className="flex flex-wrap items-center gap-2">
             <StatusDot ok={k.set ? k.check_ok : false} />
             <div className="font-medium">{k.name}</div>
@@ -174,7 +184,7 @@ function Ai() {
     mutationFn: () => api<{ text: string }>("/api/admin/llm/test", { method: "POST", json: test }),
     onSuccess: (r) => toast.success(`Ответ: ${r.text.slice(0, 200)}`), onError: err,
   });
-  if (!data.data) return <div className="text-muted">Загрузка…</div>;
+  if (!data.data) return <Loading />;
   const set = (task: string, patch: Partial<TaskConf>) => setConf({ ...conf, [task]: { ...conf[task], ...patch } });
 
   return (
@@ -184,7 +194,7 @@ function Ai() {
         const c = conf[task];
         if (!c) return null;
         return (
-          <div key={task} className="card space-y-3 p-4">
+          <div key={task} className="card reveal space-y-3 p-4">
             <div className="font-medium">{title}</div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
@@ -243,7 +253,7 @@ function Budget() {
     onSuccess: () => { toast.success("Лимиты сохранены"); qc.invalidateQueries({ queryKey: ["budget"] }); qc.invalidateQueries({ queryKey: ["dashboard"] }); },
     onError: err,
   });
-  if (!data.data || !limits) return <div className="text-muted">Загрузка…</div>;
+  if (!data.data || !limits) return <Loading />;
   const s = data.data.summary;
   const field = (key: keyof Limits, title: string, hint: string) => (
     <div>
@@ -259,11 +269,11 @@ function Budget() {
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <div className="card p-4"><div className="text-xs text-muted">Сегодня</div><div className="text-xl font-semibold">{usd(s.today)}</div></div>
-        <div className="card p-4"><div className="text-xs text-muted">За месяц</div><div className="text-xl font-semibold">{usd(s.month)}</div></div>
-        <div className="card p-4"><div className="text-xs text-muted">Зарезервировано (идут сейчас)</div><div className="text-xl font-semibold">{usd(s.reserved_today)}</div></div>
+        <StatTile i={0} icon={CircleDollarSign} title="Сегодня" value={usd(s.today)} />
+        <StatTile i={1} icon={CalendarDays} title="За месяц" value={usd(s.month)} />
+        <StatTile i={2} icon={Timer} tone="warn" title="Зарезервировано (идут сейчас)" value={usd(s.reserved_today)} />
       </div>
-      <div className="card grid gap-4 p-4 sm:grid-cols-3">
+      <div className="card reveal grid gap-4 p-4 sm:grid-cols-3" style={stagger(3)}>
         {field("daily_usd", "Лимит на день", "Новые генерации не запустятся, если превысят его")}
         {field("monthly_usd", "Лимит на месяц", "Считается с 1-го числа (UTC)")}
         {field("per_generation_usd", "Лимит на одну генерацию", "Защита от случайно дорогих настроек")}
@@ -287,8 +297,8 @@ function ClipsLimits() {
   });
   if (!v) return null;
   return (
-    <div className="card space-y-3 p-4">
-      <div className="font-medium">Нарезка длинных видео</div>
+    <div className="card reveal space-y-3 p-4" style={stagger(4)}>
+      <div className="text-sm font-medium">Нарезка длинных видео</div>
       <div className="grid gap-4 sm:grid-cols-3">
         <div>
           <span className="label">Самое длинное видео, мин</span>
@@ -356,7 +366,7 @@ function Catalog() {
       </div>
       <div className="card divide-y divide-[var(--border)] overflow-hidden">
         {rows.map((m) => (
-          <div key={m.endpoint_id} className={clsx("flex flex-wrap items-center gap-3 px-4 py-3", !m.enabled && "opacity-50")}>
+          <div key={m.endpoint_id} className={clsx("flex flex-wrap items-center gap-3 px-4 py-3 transition-colors hover:bg-surface-2/60", !m.enabled && "opacity-50")}>
             <div className="min-w-0 flex-1">
               <div className="truncate text-sm">{m.title}</div>
               <div className="truncate text-xs text-muted">{m.endpoint_id} · {m.category === "video" ? "видео" : "картинки"}</div>
@@ -365,6 +375,7 @@ function Catalog() {
             <button className={clsx("chip", m.enabled && "chip-on")} onClick={() => toggle.mutate(m)}>{m.enabled ? "Вкл" : "Выкл"}</button>
           </div>
         ))}
+        {!data.data && <div className="p-4"><Loading /></div>}
         {data.data && !rows.length && <div className="p-6 text-center text-sm text-muted">Пусто — нажмите «Обновить каталог»</div>}
       </div>
     </div>
@@ -390,11 +401,11 @@ function Update() {
     onSuccess: (r) => qc.setQueryData(["update"], r), onError: err,
   });
   const v = data.data;
-  if (!v) return <div className="text-muted">Загрузка…</div>;
+  if (!v) return <Loading />;
   const short = (sha: string | null) => (sha ? sha.slice(0, 7) : "—");
   return (
     <div className="space-y-4">
-      <div className="card space-y-3 p-4">
+      <div className="card reveal space-y-3 p-4">
         <div className="flex flex-wrap items-center gap-2">
           <StatusDot ok={v.online} />
           <div className="font-medium">{v.online ? "Модуль обновления работает" : "Модуль обновления не запущен"}</div>
@@ -414,6 +425,7 @@ function Update() {
         </div>
         {v.available.error && <div className="flex items-center gap-2 text-sm text-danger"><XCircle size={14} /> {v.available.error}</div>}
         {!v.update_available && v.available.ok && <div className="text-sm text-emerald-500">Установлена последняя версия</div>}
+        {v.busy && <Progress />}
         {v.status.message && (
           <div className={clsx("rounded-lg p-3 text-sm", v.status.state === "failed" ? "bg-danger/10 text-danger" : "bg-surface-2")}>
             {v.status.step_label && <b>{v.status.step_label}: </b>}{v.status.message}
@@ -433,14 +445,21 @@ function Update() {
 
 export default function Admin() {
   return (
-    <div className="mx-auto max-w-5xl space-y-4">
-      <h1 className="text-xl font-semibold">Админка</h1>
-      <div className="flex gap-1 overflow-x-auto border-b border-line">
+    <div className="mx-auto max-w-5xl space-y-5">
+      <PageHeader title="Админка" subtitle="Ключи, модели, бюджет и состояние сервера" />
+      <div className="no-scrollbar -mx-4 flex gap-1 overflow-x-auto px-4 md:mx-0 md:px-0">
         {TABS.map((t) => (
           <NavLink key={t.to} to={`/admin/${t.to}`}
-                   className={({ isActive }) => clsx("whitespace-nowrap border-b-2 px-3 py-2 text-sm",
-                     isActive ? "border-accent text-main" : "border-transparent text-muted hover:text-main")}>
-            {t.label}
+                   className={({ isActive }) => clsx("relative flex shrink-0 items-center gap-2 rounded-full px-3.5 py-1.5 text-sm transition-colors",
+                     isActive ? "text-main" : "text-muted hover:text-main")}>
+            {({ isActive }) => (
+              <>
+                {isActive && <motion.span layoutId="admin-tab" className="absolute inset-0 rounded-full border border-accent/40 bg-accent/12"
+                                          transition={{ type: "spring", stiffness: 500, damping: 38 }} />}
+                <t.icon size={14} className={clsx("relative", isActive && "text-accent-strong")} />
+                <span className="relative">{t.label}</span>
+              </>
+            )}
           </NavLink>
         ))}
       </div>
