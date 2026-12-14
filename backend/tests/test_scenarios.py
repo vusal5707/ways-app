@@ -242,3 +242,55 @@ async def test_cancel_run(owner_client, fake_llm):
         assert g.status == "canceled"
     assert (await owner_client.delete(f"/api/scenarios/{sc['id']}")).status_code == 200
     assert (await owner_client.get("/api/scenarios")).json()["items"] == []
+
+
+async def test_graph_branches_and_validation(owner_client, fake_llm):
+    sc = (await owner_client.post("/api/scenarios", json={"template": "blank"})).json()
+    trigger = sc["trigger"] | {"start": "c1", "pos": {"x": 0, "y": 0}}
+    steps = [
+        {"id": "c1", "type": "condition", "config": {"kind": "contains", "words": ["скидка"]},
+         "next": "yes", "else": "no", "pos": {"x": 300, "y": 0}},
+        {"id": "yes", "type": "notify", "config": {"text": "да: {{trigger.title}}"}, "next": None},
+        {"id": "no", "type": "notify", "config": {"text": "нет"}, "next": "end"},
+        {"id": "end", "type": "delay", "config": {"minutes": 1}},
+        {"id": "loose", "type": "notify", "config": {}},  # не соединён — не выполняется
+    ]
+    resp = await owner_client.patch(f"/api/scenarios/{sc['id']}", json={"trigger": trigger, "steps": steps})
+    assert resp.status_code == 200, resp.text
+    saved = resp.json()
+    assert saved["trigger"]["start"] == "c1" and saved["steps"][0]["else"] == "no"
+    assert saved["steps"][0]["pos"] == {"x": 300.0, "y": 0.0}
+
+    run = (await owner_client.post(f"/api/scenarios/{sc['id']}/run", json={"title": "Большая скидка"})).json()
+    run = await tick_until(run["id"])
+    assert run.status == "completed" and run.vars["_path"] == ["c1", "yes"]
+
+    run = (await owner_client.post(f"/api/scenarios/{sc['id']}/run", json={"title": "Обычный день"})).json()
+    await tick_until(run["id"], rounds=1)
+    async with db.SessionLocal() as session:
+        r = await session.get(ScenarioRun, run["id"])
+        assert r.status == "waiting" and r.vars["_path"] == ["c1", "no"] and r.vars["_at"] == "end"
+        assert any("ветка «нет»" in entry["message"] and entry.get("step_id") == "c1" for entry in r.log)
+    detail = (await owner_client.get(f"/api/scenario-runs/{run['id']}")).json()
+    assert detail["path"] == ["c1", "no"] and detail["current"] == "end"
+
+    # петля и ссылка в никуда
+    looped = [dict(s) for s in steps]
+    looped[3]["next"] = "c1"
+    resp = await owner_client.patch(f"/api/scenarios/{sc['id']}", json={"steps": looped})
+    assert resp.status_code == 400 and "петля" in resp.json()["detail"]
+    dangling = [dict(s) for s in steps]
+    dangling[1]["next"] = "ghost"
+    resp = await owner_client.patch(f"/api/scenarios/{sc['id']}", json={"steps": dangling})
+    assert resp.json()["steps"][1]["next"] is None
+
+    # копия сохраняет связи с новыми id
+    copy = (await owner_client.post(f"/api/scenarios/{sc['id']}/duplicate")).json()
+    first = next(s for s in copy["steps"] if s["type"] == "condition")
+    assert copy["trigger"]["start"] == first["id"] != "c1"
+    assert {first["next"], first["else"]} <= {s["id"] for s in copy["steps"]}
+
+    # без соединения с триггером включить нельзя
+    resp = await owner_client.patch(f"/api/scenarios/{sc['id']}", json={"trigger": trigger | {"start": None}})
+    assert resp.status_code == 200
+    assert (await owner_client.patch(f"/api/scenarios/{sc['id']}", json={"enabled": True})).status_code == 400

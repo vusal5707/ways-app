@@ -50,7 +50,7 @@ SOURCES = {"manual": "вручную", "schedule": "по расписанию", 
 
 ACTIVE = ("queued", "running", "waiting")
 FINAL_GEN = ("completed", "failed", "nsfw", "canceled")
-MAX_STEPS = 20
+MAX_STEPS = 40
 WAIT_TIMEOUT = timedelta(hours=6)
 
 DEFAULT_LIMITS = {"max_runs_per_day": 3, "max_cost_per_run": 3.0}
@@ -356,10 +356,13 @@ async def start_run(session: AsyncSession, sc: Scenario, source: str, data: dict
     return run
 
 
-def add_log(run: ScenarioRun, message: str, level: str = "info", step: int | None = None) -> None:
+def add_log(run: ScenarioRun, message: str, level: str = "info", step: int | None = None,
+            step_id: str | None = None) -> None:
     entry = {"at": now().isoformat(), "level": level, "message": message[:1000]}
     if step is not None:
         entry["step"] = step
+    if step_id:
+        entry["step_id"] = step_id
     run.log = [*(run.log or []), entry][-200:]
 
 
@@ -442,7 +445,7 @@ class Ctx:
         self.run.vars = {**(self.run.vars or {}), name: value}
 
     def log(self, message: str, level: str = "info") -> None:
-        add_log(self.run, message, level, self.index)
+        add_log(self.run, message, level, self.index, self.key)
 
 
 IDEA_SYSTEM = (
@@ -773,6 +776,53 @@ HANDLERS = {"idea": step_idea, "condition": step_condition, "generate": step_gen
             "ugc": step_job, "clips": step_job, "publish": step_publish, "notify": step_notify, "delay": step_delay}
 
 
+# ------------------------------------------------------------------ граф шагов
+# Сценарий из конструктора — граф: у триггера есть start, у шага next, у условия ещё else (ветка «нет»).
+# Старые сценарии без связей идут по порядку списка.
+
+MAX_HOPS = 60
+
+
+def is_graph(sc: Scenario) -> bool:
+    return "start" in (sc.trigger or {}) or any("next" in s for s in sc.steps or [])
+
+
+def start_id(sc: Scenario) -> str | None:
+    steps = sc.steps or []
+    if is_graph(sc):
+        return (sc.trigger or {}).get("start") or None
+    return steps[0]["id"] if steps else None
+
+
+def next_id(sc: Scenario, step: dict, branch: str = "next") -> str | None:
+    if is_graph(sc):
+        return step.get(branch) or None
+    if branch != "next":
+        return None
+    ids = [s.get("id") for s in sc.steps or []]
+    i = ids.index(step.get("id")) if step.get("id") in ids else -1
+    return ids[i + 1] if 0 <= i < len(ids) - 1 else None
+
+
+def find_cycle(trigger: dict, steps: list[dict]) -> bool:
+    """Есть ли петля в связях (петли запрещены: запуск шёл бы бесконечно)."""
+    edges = {s["id"]: [x for x in (s.get("next"), s.get("else")) if x] for s in steps}
+    state: dict[str, int] = {}
+
+    def visit(node: str) -> bool:
+        if state.get(node) == 1:
+            return True
+        if state.get(node) == 2 or node not in edges:
+            return False
+        state[node] = 1
+        if any(visit(n) for n in edges[node]):
+            return True
+        state[node] = 2
+        return False
+
+    return any(visit(n) for n in edges)
+
+
 async def advance(session: AsyncSession, run: ScenarioRun) -> None:
     """Выполнить шаги запуска, пока не придётся ждать."""
     sc = await session.get(Scenario, run.scenario_id)
@@ -782,17 +832,39 @@ async def advance(session: AsyncSession, run: ScenarioRun) -> None:
         return
     run.status = "running"
     steps = sc.steps or []
-    while run.step_index < len(steps):
-        step = steps[run.step_index]
+    by_id = {s.get("id"): (i, s) for i, s in enumerate(steps)}
+    vars_ = dict(run.vars or {})
+    if "_at" not in vars_:
+        vars_["_at"] = start_id(sc)
+        vars_["_path"] = []
+        run.vars = vars_
+    while (cur := (run.vars or {}).get("_at")):
+        if cur not in by_id:
+            raise StepError("Связь ведёт к удалённому шагу — проверьте сценарий")
+        if len((run.vars or {}).get("_path") or []) >= MAX_HOPS:
+            raise StepError("Слишком много шагов в одном запуске")
+        index, step = by_id[cur]
         handler = HANDLERS.get(step.get("type"))
-        ctx = Ctx(session, sc, run, user, run.step_index, step)
         if handler is None:
             raise StepError(f"Неизвестный шаг: {step.get('type')}")
-        wait = await handler(ctx)
+        ctx = Ctx(session, sc, run, user, index, step)
+        branch = "next"
+        try:
+            wait = await handler(ctx)
+        except Stop as exc:
+            target = next_id(sc, step, "else")
+            if not target:
+                raise
+            ctx.log(f"Условие: нет ({exc}) → ветка «нет»", "warn")
+            wait, branch = None, "else"
         if wait:
             run.status, run.next_run_at = "waiting", now() + timedelta(seconds=wait)
             return
-        run.step_index += 1
+        v = dict(run.vars or {})
+        v["_path"] = [*(v.get("_path") or []), cur]
+        v["_at"] = next_id(sc, step, branch)
+        run.vars = v
+        run.step_index = len(v["_path"])
     run.status, run.finished_at, run.next_run_at = "completed", now(), None
     add_log(run, "Готово")
 
@@ -809,10 +881,10 @@ async def process_runs(session: AsyncSession) -> list[ScenarioRun]:
             await advance(session, run)
         except Stop as exc:
             run.status, run.finished_at, run.next_run_at = "skipped", now(), None
-            add_log(run, f"Остановлено условием: {exc}", "warn", run.step_index)
+            add_log(run, f"Остановлено условием: {exc}", "warn")
         except StepError as exc:
             run.status, run.finished_at, run.error, run.next_run_at = "failed", now(), str(exc)[:1000], None
-            add_log(run, str(exc), "error", run.step_index)
+            add_log(run, str(exc), "error", step_id=(run.vars or {}).get("_at"))
             failed.append(run)
         except Exception as exc:  # noqa: BLE001
             log.exception("Сценарий, запуск %s", run.id)
@@ -823,7 +895,7 @@ async def process_runs(session: AsyncSession) -> list[ScenarioRun]:
                 failed.append(run)
             else:
                 run.status, run.next_run_at = "waiting", now() + timedelta(seconds=60 * run.attempts)
-            add_log(run, f"Сбой: {str(exc)[:300]}", "error", run.step_index)
+            add_log(run, f"Сбой: {str(exc)[:300]}", "error")
         await session.commit()
     return failed
 
@@ -863,7 +935,8 @@ async def cancel_run(session: AsyncSession, run: ScenarioRun) -> None:
 def run_view(run: ScenarioRun, full: bool = False) -> dict:
     data = {"id": run.id, "scenario_id": run.scenario_id, "status": run.status, "source": run.source,
             "title": (run.trigger_data or {}).get("title") or ((run.vars or {}).get("idea") or {}).get("title") or "",
-            "step_index": run.step_index, "error": run.error, "cost": float(run.cost or 0),
+            "step_index": run.step_index, "path": (run.vars or {}).get("_path") or [],
+            "current": (run.vars or {}).get("_at"), "error": run.error, "cost": float(run.cost or 0),
             "videos": (run.vars or {}).get("videos") or [], "publications": (run.vars or {}).get("publications") or [],
             "created_at": run.created_at.isoformat() if run.created_at else None,
             "finished_at": run.finished_at.isoformat() if run.finished_at else None}

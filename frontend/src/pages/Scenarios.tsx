@@ -146,7 +146,9 @@ export function RunDialog({ runId, onClose }: { runId: string | null; onClose: (
             <ol className="flex flex-wrap gap-2">
               {r.steps.map((s, i) => {
                 const Icon = STEP_ICON[s.type] ?? Workflow;
-                const state = i < r.step_index || r.status === "completed" ? "done" : i === r.step_index ? r.status : "todo";
+                const state = r.path
+                  ? (r.path.includes(s.id ?? "") ? "done" : s.id === r.current ? r.status : "todo")
+                  : i < r.step_index || r.status === "completed" ? "done" : i === r.step_index ? r.status : "todo";
                 return (
                   <li key={i} className={clsx("chip gap-1.5",
                     state === "done" && "border-ok/40 text-ok",

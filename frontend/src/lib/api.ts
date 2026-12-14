@@ -240,7 +240,8 @@ export const PUBLISH_SETTINGS_KEY = ["publish-settings"];
 
 // ------------------------------------------------------------------ сценарии
 
-export type ScStep = { id: string; type: string; config: Record<string, any> };
+export type XY = { x: number; y: number };
+export type ScStep = { id: string; type: string; config: Record<string, any>; pos?: XY; next?: string | null; else?: string | null };
 export type ScTrigger = { type: string; timezone?: string; [k: string]: any };
 export type Scenario = {
   id: string; name: string; description: string; template: string; enabled: boolean;
@@ -252,10 +253,10 @@ export type ScRunStatus = "queued" | "running" | "waiting" | "completed" | "skip
 export type ScLog = { at: string; level: "info" | "warn" | "error"; message: string; step?: number };
 export type ScRun = {
   id: string; scenario_id: string; scenario_name?: string; status: ScRunStatus; source: string; title: string;
-  step_index: number; error: string; cost: number; videos: string[]; publications: string[];
+  step_index: number; path?: string[]; current?: string | null; error: string; cost: number; videos: string[]; publications: string[];
   created_at: string | null; finished_at: string | null;
   log?: ScLog[]; trigger_data?: Record<string, string>; idea?: { title?: string; prompt?: string; caption?: string } | null;
-  steps?: { type: string; title: string }[];
+  steps?: { id?: string; type: string; title: string }[];
 };
 export type ScMeta = {
   triggers: Record<string, string>; steps: Record<string, string>;
