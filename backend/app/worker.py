@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, or_, select
 
-from . import catalog, db, higgsfield
+from . import catalog, db, higgsfield, jobs
 from .config import settings
 from .models import CatalogModel, Generation, SpendEntry, now
 from .storage import get_storage
@@ -143,13 +143,30 @@ async def ensure_catalog() -> None:
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     await ensure_catalog()
+    await jobs.reset_interrupted()
     log.info("Обработчик запущен")
+    # задачи (нарезка и т. п.) идут отдельным циклом: долгий ffmpeg не задерживает генерации Higgsfield
+    runner = asyncio.create_task(job_loop())
     while True:
         try:
             await tick()
         except Exception:  # noqa: BLE001
             log.exception("Ошибка обработчика")
+        if runner.done():
+            log.error("Цикл задач остановился, перезапускаю")
+            runner = asyncio.create_task(job_loop())
         await asyncio.sleep(settings.worker_interval)
+
+
+async def job_loop() -> None:
+    while True:
+        try:
+            busy = await jobs.tick()
+        except Exception:  # noqa: BLE001
+            log.exception("Ошибка задачи")
+            busy = False
+        if not busy:
+            await asyncio.sleep(settings.worker_interval)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Film, Home, LogOut, Moon, OctagonX, Play, Plus, Settings, Shield, Sparkles, Sun } from "lucide-react";
+import { Film, Home, LogOut, Moon, OctagonX, Play, Plus, Scissors, Settings, Shield, Sparkles, Sun } from "lucide-react";
 import clsx from "clsx";
 import { toast } from "sonner";
 import { api, usd, type BudgetSummary, type Me, type StopState } from "../lib/api";
@@ -44,6 +44,7 @@ export function StopButton({ stop }: { stop?: StopState }) {
 const NAV = [
   { to: "/", label: "Главная", icon: Home, end: true },
   { to: "/create", label: "Создать", icon: Sparkles },
+  { to: "/clips", label: "Нарезка", icon: Scissors },
   { to: "/library", label: "Библиотека", icon: Film },
   { to: "/settings", label: "Настройки", icon: Settings },
 ];

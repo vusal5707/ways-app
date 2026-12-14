@@ -16,7 +16,7 @@ from ..deps import current_user, owner
 from ..models import CatalogModel, Generation, SpendEntry, User, now
 from ..storage import get_storage
 from ..store import (
-    LLM_TASKS, SERVICES, delete_key, get_key, get_setting, list_keys, put_setting, record_check, set_key,
+    LLM_TASKS, PLAIN_SECRETS, SERVICES, delete_key, get_key, get_setting, list_keys, put_setting, record_check, set_key,
 )
 from .studio import gen_view, model_view
 
@@ -26,7 +26,7 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
 # ------------------------------------------------------------------ ключи
 
 class KeyIn(BaseModel):
-    value: str = Field(min_length=4, max_length=2000)
+    value: str = Field(min_length=4, max_length=500_000)
 
 
 @router.get("/keys")
@@ -56,7 +56,9 @@ async def check_key(service: str, _: User = Depends(owner), session: AsyncSessio
     if not key:
         raise HTTPException(400, "Ключ не задан")
     models: list[str] = []
-    if service == "higgsfield":
+    if service in PLAIN_SECRETS:
+        ok, message = True, "Сохранено — проверится при первом скачивании"
+    elif service == "higgsfield":
         ok, message = await higgsfield.check_key(key)
     else:
         ok, message, models = await llm.check_key(service, key)
@@ -129,6 +131,24 @@ async def get_budget(_: User = Depends(owner), session: AsyncSession = Depends(g
 async def save_budget(data: BudgetIn, _: User = Depends(owner), session: AsyncSession = Depends(get_session)):
     await put_setting(session, "budget", data.model_dump())
     return await get_budget(_, session)
+
+
+# ------------------------------------------------------------------ нарезка
+
+class ClipsLimitsIn(BaseModel):
+    max_minutes: float = Field(ge=1, le=600)
+    max_gb: float = Field(ge=0.1, le=50)
+
+
+@router.get("/clips")
+async def clips_limits(_: User = Depends(owner), session: AsyncSession = Depends(get_session)):
+    return await get_setting(session, "clips")
+
+
+@router.put("/clips")
+async def save_clips_limits(data: ClipsLimitsIn, _: User = Depends(owner),
+                            session: AsyncSession = Depends(get_session)):
+    return await put_setting(session, "clips", data.model_dump())
 
 
 # ------------------------------------------------------------------ каталог Higgsfield

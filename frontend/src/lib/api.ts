@@ -95,6 +95,23 @@ export type Generation = {
   finished_at: string | null;
 };
 
+export type Job = {
+  id: string;
+  kind: "clips" | "link_video" | "ugc";
+  title: string;
+  status: "queued" | "running" | "completed" | "failed" | "canceled";
+  stage: string;
+  progress: number;
+  options: Record<string, unknown>;
+  result: Record<string, unknown>;
+  error: string;
+  cost: number;
+  cancel_requested: boolean;
+  created_at: string;
+  finished_at: string | null;
+  clips?: Generation[];
+};
+
 export type KeyInfo = {
   service: string;
   name: string;

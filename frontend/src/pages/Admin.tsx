@@ -73,6 +73,8 @@ const KEY_HELP: Record<string, string> = {
   anthropic: "Ключ API из platform.claude.com (sk-ant-…)",
   openai: "Ключ API из platform.openai.com (sk-…)",
   gemini: "Ключ из aistudio.google.com",
+  youtube_cookies: "Содержимое cookies.txt (расширение «Get cookies.txt LOCALLY», вход в YouTube с запасного аккаунта)",
+  download_proxy: "http://логин:пароль@адрес:порт — домашний (residential) прокси",
 };
 
 function Keys() {
@@ -122,8 +124,14 @@ function Keys() {
           </div>
           {k.check_message && <div className={clsx("text-xs", k.check_ok ? "text-emerald-500" : "text-danger")}>{k.check_message}</div>}
           <div className="flex gap-2">
-            <input className="input" type="password" autoComplete="off" placeholder={k.set ? "Новый ключ, чтобы заменить" : KEY_HELP[k.service]}
-                   value={draft[k.service] ?? ""} onChange={(e) => setDraft({ ...draft, [k.service]: e.target.value })} />
+            {k.service === "youtube_cookies" ? (
+              <textarea className="input h-20 font-mono text-xs" autoComplete="off" spellCheck={false}
+                        placeholder={k.set ? "Новые cookies, чтобы заменить" : KEY_HELP[k.service]}
+                        value={draft[k.service] ?? ""} onChange={(e) => setDraft({ ...draft, [k.service]: e.target.value })} />
+            ) : (
+              <input className="input" type="password" autoComplete="off" placeholder={k.set ? "Новый ключ, чтобы заменить" : KEY_HELP[k.service]}
+                     value={draft[k.service] ?? ""} onChange={(e) => setDraft({ ...draft, [k.service]: e.target.value })} />
+            )}
             <button className="btn btn-primary" disabled={!draft[k.service]?.trim() || save.isPending}
                     onClick={() => save.mutate({ service: k.service, value: draft[k.service].trim() })}>Сохранить</button>
           </div>
@@ -261,7 +269,40 @@ function Budget() {
         {field("per_generation_usd", "Лимит на одну генерацию", "Защита от случайно дорогих настроек")}
       </div>
       <button className="btn btn-primary" onClick={() => save.mutate()} disabled={save.isPending}>Сохранить</button>
+      <ClipsLimits />
       <p className="text-xs text-muted">Цена считается по ставкам из раздела «Каталог Higgsfield». Если у модели ставка не задана, генерация считается бесплатной — задайте цены для моделей, которыми пользуетесь.</p>
+    </div>
+  );
+}
+
+type ClipsLimitsT = { max_minutes: number; max_gb: number };
+
+function ClipsLimits() {
+  const data = useQuery({ queryKey: ["clips-limits"], queryFn: () => api<ClipsLimitsT>("/api/admin/clips") });
+  const [v, setV] = useState<ClipsLimitsT | null>(null);
+  useEffect(() => { if (data.data) setV(data.data); }, [data.data]);
+  const save = useMutation({
+    mutationFn: () => api("/api/admin/clips", { method: "PUT", json: v }),
+    onSuccess: () => toast.success("Лимиты нарезки сохранены"), onError: err,
+  });
+  if (!v) return null;
+  return (
+    <div className="card space-y-3 p-4">
+      <div className="font-medium">Нарезка длинных видео</div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <div>
+          <span className="label">Самое длинное видео, мин</span>
+          <input className="input" type="number" min={1} max={600} value={v.max_minutes}
+                 onChange={(e) => setV({ ...v, max_minutes: Number(e.target.value) })} />
+        </div>
+        <div>
+          <span className="label">Самый большой файл по ссылке, ГБ</span>
+          <input className="input" type="number" min={0.1} max={50} step="0.5" value={v.max_gb}
+                 onChange={(e) => setV({ ...v, max_gb: Number(e.target.value) })} />
+        </div>
+      </div>
+      <div className="text-xs text-muted">Распознавание речи стоит около $0.36 за час видео (OpenAI) и тоже учитывается в бюджете.</div>
+      <button className="btn btn-ghost" onClick={() => save.mutate()} disabled={save.isPending}>Сохранить</button>
     </div>
   );
 }

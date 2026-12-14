@@ -9,6 +9,9 @@ RUN npm run build
 # 2) сервер
 FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# ffmpeg — нарезка и склейка роликов; шрифт с кириллицей — для субтитров
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
 RUN useradd -u 10001 -m app
 WORKDIR /app
 COPY backend/requirements.txt ./

@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select
 
 from . import db
-from .api import admin, auth, studio
+from .api import admin, auth, jobs, studio
 from .config import settings
 from .models import User
 from .security import hash_password
@@ -44,6 +44,7 @@ app = FastAPI(title="Ways App", lifespan=lifespan, docs_url=None, redoc_url=None
 app.include_router(auth.router)
 app.include_router(studio.router)
 app.include_router(admin.router)
+app.include_router(jobs.router)
 app.include_router(admin.dashboard)
 
 

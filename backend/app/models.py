@@ -90,6 +90,8 @@ class Generation(Base):
     ai_label: Mapped[bool] = mapped_column(Boolean, default=True)
     favorite: Mapped[bool] = mapped_column(Boolean, default=False)
     preset_name: Mapped[str] = mapped_column(String(100), default="")
+    # ролик сделан задачей (нарезка, видео из ссылки, UGC), а не напрямую в Higgsfield
+    job_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     next_poll_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
@@ -118,3 +120,28 @@ class SpendEntry(Base):
     generation_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     note: Mapped[str] = mapped_column(String(300), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+
+
+class Job(Base):
+    """Многошаговая задача: нарезка длинного видео, ролик из ссылки, UGC-реклама. Выполняет воркер по шагам;
+    промежуточные данные (расшифровка, сценарий) лежат в state, чтобы после перезапуска не платить заново."""
+    __tablename__ = "jobs"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(20), index=True)  # clips | link_video | ugc
+    title: Mapped[str] = mapped_column(String(300), default="")
+    # queued → running → completed | failed | canceled
+    status: Mapped[str] = mapped_column(String(20), default="queued", index=True)
+    stage: Mapped[str] = mapped_column(String(200), default="")
+    progress: Mapped[int] = mapped_column(Integer, default=0)  # 0–100
+    options: Mapped[dict] = mapped_column(JSON, default=dict)
+    state: Mapped[dict] = mapped_column(JSON, default=dict)
+    result: Mapped[dict] = mapped_column(JSON, default=dict)
+    error: Mapped[str] = mapped_column(Text, default="")
+    cost: Mapped[Decimal] = mapped_column(Numeric(10, 4), default=0)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

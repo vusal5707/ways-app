@@ -15,11 +15,18 @@ SERVICES = {
     "anthropic": "Claude (Anthropic)",
     "openai": "GPT (OpenAI)",
     "gemini": "Gemini (Google)",
+    # для скачивания видео по ссылке (нарезка): YouTube часто не отдаёт видео серверам без них
+    "youtube_cookies": "Cookies YouTube (cookies.txt)",
+    "download_proxy": "Прокси для скачивания видео",
 }
+
+# Эти «ключи» не проверяются запросом — только сохраняются (проверка будет при скачивании).
+PLAIN_SECRETS = {"youtube_cookies", "download_proxy"}
 
 # Задачи, для которых выбирается ИИ. Новые задачи следующих этапов добавляются сюда.
 LLM_TASKS = {
     "prompt": "Помощник промптов",
+    "clips": "Нарезка: выбор лучших моментов",
 }
 
 DEFAULTS: dict[str, dict] = {
@@ -30,6 +37,8 @@ DEFAULTS: dict[str, dict] = {
     },
     "system": {"stop_all": False, "stopped_at": None, "stopped_by": ""},
     "defaults": {"ai_label": True},
+    # нарезка длинного видео: лимиты исходника
+    "clips": {"max_minutes": 180, "max_gb": 4},
 }
 
 
@@ -70,12 +79,13 @@ async def set_key(session: AsyncSession, service: str, value: str) -> ServiceKey
     if service not in SERVICES:
         raise ValueError("Неизвестный сервис")
     value = value.strip()
+    hint = f"задано, {len(value)} симв." if service in PLAIN_SECRETS else mask(value)
     row = await session.get(ServiceKey, service)
     if row is None:
-        row = ServiceKey(service=service, secret=encrypt(value), hint=mask(value))
+        row = ServiceKey(service=service, secret=encrypt(value), hint=hint)
         session.add(row)
     else:
-        row.secret, row.hint, row.updated_at = encrypt(value), mask(value), now()
+        row.secret, row.hint, row.updated_at = encrypt(value), hint, now()
         row.check_ok, row.checked_at, row.check_message = None, None, ""
     await session.commit()
     return row
