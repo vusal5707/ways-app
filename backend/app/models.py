@@ -92,6 +92,8 @@ class Generation(Base):
     preset_name: Mapped[str] = mapped_column(String(100), default="")
     # ролик сделан задачей (нарезка, видео из ссылки, UGC), а не напрямую в Higgsfield
     job_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    # ролик заказан сценарием: публикует его сам сценарий, автоотправка на одобрение не срабатывает
+    run_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     next_poll_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
@@ -140,6 +142,7 @@ class Job(Base):
     error: Mapped[str] = mapped_column(Text, default="")
     cost: Mapped[Decimal] = mapped_column(Numeric(10, 4), default=0)
     cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False)
+    run_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)  # запуск сценария
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
@@ -183,3 +186,48 @@ class Publication(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Scenario(Base):
+    """Сценарий: что его запускает (trigger) и цепочка шагов (steps). Шаблоны — готовые наборы того же."""
+    __tablename__ = "scenarios"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    template: Mapped[str] = mapped_column(String(40), default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    # {"type": "schedule" | "interval" | "rss" | "webhook" | "calendar" | "manual", ...настройки}
+    trigger: Mapped[dict] = mapped_column(JSON, default=dict)
+    # [{"id": "...", "type": "idea" | "generate" | ..., "name": "...", "config": {...}}]
+    steps: Mapped[list] = mapped_column(JSON, default=list)
+    # ограничения: запусков в день, денег на запуск
+    limits: Mapped[dict] = mapped_column(JSON, default=dict)
+    # служебное: виденные записи RSS, прошлые идеи, токен вебхука
+    state: Mapped[dict] = mapped_column(JSON, default=dict)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class ScenarioRun(Base):
+    """Один запуск сценария: данные триггера, переменные шагов, журнал."""
+    __tablename__ = "scenario_runs"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    scenario_id: Mapped[str] = mapped_column(ForeignKey("scenarios.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    # queued → running → waiting (ждёт ролик) → completed | skipped (условие не прошло) | failed | canceled
+    status: Mapped[str] = mapped_column(String(20), default="queued", index=True)
+    source: Mapped[str] = mapped_column(String(40), default="")  # schedule | rss | webhook | manual ...
+    trigger_data: Mapped[dict] = mapped_column(JSON, default=dict)
+    vars: Mapped[dict] = mapped_column(JSON, default=dict)
+    step_index: Mapped[int] = mapped_column(Integer, default=0)
+    log: Mapped[list] = mapped_column(JSON, default=list)
+    error: Mapped[str] = mapped_column(Text, default="")
+    cost: Mapped[Decimal] = mapped_column(Numeric(10, 4), default=0)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

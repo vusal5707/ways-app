@@ -215,7 +215,7 @@ async def run(ctx: Context) -> None:
         gen = Generation(user_id=job.user_id, endpoint_id=ENDPOINT, model_title="Нарезка", category="video",
                          prompt=(clip["title"] or clip["hook"])[:5000], status="completed", ai_label=ai_label,
                          params={**clip, "source": job.title or opts.get("url") or "файл", "layout": layout},
-                         job_id=job.id)
+                         job_id=job.id, run_id=job.run_id)
         ctx.session.add(gen)
         await ctx.session.flush()
         key = f"generations/{job.user_id}/{gen.id}-0.mp4"

@@ -202,7 +202,7 @@ async def run(ctx: Context) -> int | None:
         subs.write_text(media_tools.build_ass(words, 0, total), encoding="utf-8")
     final = Generation(user_id=ctx.job.user_id, endpoint_id=ENDPOINT, model_title="Видео из ссылки",
                        category="video", prompt=script["title"], status="completed",
-                       ai_label=bool(opts.get("ai_label", True)), job_id=ctx.job.id,
+                       ai_label=bool(opts.get("ai_label", True)), job_id=ctx.job.id, run_id=ctx.job.run_id,
                        params={"caption": script["caption"], "url": opts.get("url") or "", "scenes": len(gens)})
     ctx.session.add(final)
     await ctx.session.flush()

@@ -153,3 +153,19 @@ export function Section({ icon: Icon, title, i = 0, children, aside }: {
     </section>
   );
 }
+
+/** Переключатель с подписью */
+export function Toggle({ on, onChange, label, hint }: { on: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) {
+  return (
+    <label className="flex cursor-pointer items-start gap-3">
+      <button type="button" onClick={() => onChange(!on)}
+              className={clsx("mt-0.5 h-5 w-9 shrink-0 rounded-full p-0.5 transition", on ? "bg-accent" : "bg-surface-2 ring-1 ring-line")}>
+        <span className={clsx("block h-4 w-4 rounded-full bg-white transition", on && "translate-x-4")} />
+      </button>
+      <span>
+        <span className="block text-sm">{label}</span>
+        {hint && <span className="block text-xs text-muted">{hint}</span>}
+      </span>
+    </label>
+  );
+}

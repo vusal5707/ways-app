@@ -440,6 +440,8 @@ async def auto_create(session: AsyncSession, gen: Generation) -> Publication | N
         return None
     if gen.job_id and not gen.endpoint_id.startswith("ways/"):
         return None  # сцена, из которой задача собирает ролик (видео из ссылки, UGC), — не готовый ролик
+    if gen.run_id:
+        return None  # ролик заказан сценарием — публикует его шаг сценария
     exists = await session.scalar(select(Publication.id).where(Publication.generation_id == gen.id).limit(1))
     if exists:
         return None

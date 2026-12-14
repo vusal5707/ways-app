@@ -237,3 +237,40 @@ export const toLocalInput = (iso: string | null) => {
 export const fromLocalInput = (value: string) => (value ? new Date(value).toISOString() : null);
 
 export const PUBLISH_SETTINGS_KEY = ["publish-settings"];
+
+// ------------------------------------------------------------------ сценарии
+
+export type ScStep = { id: string; type: string; config: Record<string, any> };
+export type ScTrigger = { type: string; timezone?: string; [k: string]: any };
+export type Scenario = {
+  id: string; name: string; description: string; template: string; enabled: boolean;
+  trigger: ScTrigger; steps: ScStep[]; limits: { max_runs_per_day: number; max_cost_per_run: number };
+  next_run_at: string | null; last_run_at: string | null; last_error: string; recent_ideas: string[];
+  webhook_url?: string; runs?: Record<string, number>; recent_runs?: ScRun[];
+};
+export type ScRunStatus = "queued" | "running" | "waiting" | "completed" | "skipped" | "failed" | "canceled";
+export type ScLog = { at: string; level: "info" | "warn" | "error"; message: string; step?: number };
+export type ScRun = {
+  id: string; scenario_id: string; scenario_name?: string; status: ScRunStatus; source: string; title: string;
+  step_index: number; error: string; cost: number; videos: string[]; publications: string[];
+  created_at: string | null; finished_at: string | null;
+  log?: ScLog[]; trigger_data?: Record<string, string>; idea?: { title?: string; prompt?: string; caption?: string } | null;
+  steps?: { type: string; title: string }[];
+};
+export type ScMeta = {
+  triggers: Record<string, string>; steps: Record<string, string>;
+  templates: Record<string, { name: string; description: string; trigger: string; steps: string[] }>;
+  holidays: { date: string; name: string }[]; platforms: Record<string, string>;
+  link_styles: Record<string, string>; ugc_tones: Record<string, string>; voices: string[];
+  presets: { id: number; name: string; endpoint_id: string }[]; timezone: string; llm_ready: boolean;
+  keys: Record<string, boolean>;
+};
+
+export const RUN_LABEL: Record<ScRunStatus, string> = {
+  queued: "В очереди", running: "Идёт", waiting: "Ждёт ролик", completed: "Готово", skipped: "Пропущен",
+  failed: "Ошибка", canceled: "Отменён",
+};
+export const RUN_COLOR: Record<ScRunStatus, string> = {
+  queued: "bg-zinc-400", running: "bg-sky-400 dot-live", waiting: "bg-sky-400 dot-live", completed: "bg-ok",
+  skipped: "bg-zinc-500", failed: "bg-danger", canceled: "bg-zinc-500",
+};
