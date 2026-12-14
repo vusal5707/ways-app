@@ -124,6 +124,8 @@ async def tick() -> bool:
 async def _auto_publish(session: AsyncSession, job: Job) -> None:
     """Готовые ролики задачи — на одобрение в Telegram, если это включено в настройках публикации."""
     from . import publishing
+    if job.run_id:
+        return  # задачу запустил сценарий — он и решает, что публиковать
     gens = (await session.scalars(select(Generation).where(Generation.job_id == job.id,
                                                            Generation.endpoint_id.startswith("ways/"),
                                                            Generation.status == "completed"))).all()

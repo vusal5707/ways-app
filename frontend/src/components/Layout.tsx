@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { motion } from "motion/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Film, Home, Link2, LogOut, Moon, OctagonX, Play, Plus, Scissors, Send, Settings, Shield, Sparkles, Sun, UserRound, Wand2, type LucideIcon } from "lucide-react";
+import { Film, Home, Link2, LogOut, Moon, OctagonX, Play, Plus, Scissors, Send, Settings, Shield, Sparkles, Sun, UserRound, Wand2, Workflow, type LucideIcon } from "lucide-react";
 import clsx from "clsx";
 import { toast } from "sonner";
 import { api, usd, type BudgetSummary, type Me, type StopState } from "../lib/api";
@@ -48,6 +48,7 @@ type NavItem = { to: string; label: string; icon: LucideIcon; end?: boolean };
 const NAV: NavItem[] = [
   { to: "/", label: "Главная", icon: Home, end: true },
   { to: "/create", label: "Создать", icon: Sparkles },
+  { to: "/scenarios", label: "Сценарии", icon: Workflow },
   { to: "/link-video", label: "Из ссылки", icon: Link2 },
   { to: "/ugc", label: "UGC", icon: UserRound },
   { to: "/clips", label: "Нарезка", icon: Scissors },
@@ -110,7 +111,7 @@ function BudgetPill({ b }: { b: BudgetSummary }) {
   );
 }
 
-const TOOL_PATHS = new Set(["/link-video", "/ugc", "/clips"]);
+const TOOL_PATHS = new Set(["/link-video", "/ugc", "/clips", "/scenarios"]);
 const TOOLS_ITEM: NavItem = { to: "/tools", label: "Студия", icon: Wand2 };
 
 export default function Layout({ me }: { me: Me }) {

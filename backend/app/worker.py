@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, or_, select
 
-from . import bot, catalog, db, higgsfield, jobs, publishing
+from . import bot, catalog, db, higgsfield, jobs, publishing, scenarios
 from .config import settings
 from .models import CatalogModel, Generation, SpendEntry, User, now
 from .storage import get_storage
@@ -190,7 +190,7 @@ async def main() -> None:
     await jobs.reset_interrupted()
     log.info("Обработчик запущен")
     # задачи (нарезка и т. п.) идут отдельным циклом: долгий ffmpeg не задерживает генерации и Telegram
-    await asyncio.gather(loop(), telegram_loop(), job_loop())
+    await asyncio.gather(loop(), telegram_loop(), job_loop(), scenario_loop())
 
 
 async def loop() -> None:
@@ -211,6 +211,16 @@ async def job_loop() -> None:
             busy = False
         if not busy:
             await asyncio.sleep(settings.worker_interval)
+
+
+async def scenario_loop() -> None:
+    # сценарии отдельно: загрузка RSS-лент и ответы ИИ не задерживают генерации
+    while True:
+        try:
+            await scenarios.tick()
+        except Exception:  # noqa: BLE001
+            log.exception("Ошибка сценариев")
+        await asyncio.sleep(settings.worker_interval)
 
 
 async def telegram_loop() -> None:

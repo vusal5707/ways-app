@@ -185,7 +185,7 @@ async def run(ctx: Context) -> int | None:
                                 encoding="utf-8")
     final = Generation(user_id=ctx.job.user_id, endpoint_id=ENDPOINT, model_title="UGC-реклама", category="video",
                        prompt=script["title"], status="completed", ai_label=bool(opts.get("ai_label", True)),
-                       job_id=ctx.job.id, params={"caption": script["caption"], "url": opts.get("url") or "",
+                       job_id=ctx.job.id, run_id=ctx.job.run_id, params={"caption": script["caption"], "url": opts.get("url") or "",
                                                   "lines": [s["line"] for s in script["segments"]]})
     ctx.session.add(final)
     await ctx.session.flush()
