@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Download, Film, Heart, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { Copy, Download, Film, Heart, RotateCcw, Search, Send, Trash2, X } from "lucide-react";
 import { motion } from "motion/react";
 import clsx from "clsx";
 import { toast } from "sonner";
 import { ACTIVE, api, usd, type Generation } from "../lib/api";
 import GenCard, { Media, StatusBadge, useLiveProgress } from "../components/GenCard";
 import { EmptyState, Modal, PageHeader, Progress, SkeletonCards } from "../components/ui";
+import PublishDialog from "../components/PublishDialog";
 
 const FILTERS = [
   { id: "all", label: "Все" },
@@ -29,6 +30,7 @@ function query(filter: string, q: string, page: number) {
 function Detail({ gen, onClose }: { gen: Generation; onClose: () => void }) {
   const progress = useLiveProgress(gen);
   const qc = useQueryClient();
+  const [publish, setPublish] = useState(false);
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["library"] });
     qc.invalidateQueries({ queryKey: ["queue"] });
@@ -90,7 +92,10 @@ function Detail({ gen, onClose }: { gen: Generation; onClose: () => void }) {
               Метка ИИ: {gen.ai_label ? "вкл" : "выкл"}
             </button>
             <div className="flex flex-wrap gap-2 pt-2">
-              {file && <a className="btn btn-primary" href={file.url} download><Download size={16} /> Скачать</a>}
+              {file && gen.category === "video" && gen.status === "completed" && (
+                <button className="btn btn-primary" onClick={() => setPublish(true)}><Send size={16} /> Опубликовать</button>
+              )}
+              {file && <a className="btn btn-ghost" href={file.url} download title="Скачать"><Download size={16} /></a>}
               <button className="btn btn-ghost" onClick={() => patch.mutate({ favorite: !gen.favorite })}>
                 <Heart size={16} className={gen.favorite ? "fill-accent text-accent" : ""} />
               </button>
@@ -109,6 +114,7 @@ function Detail({ gen, onClose }: { gen: Generation; onClose: () => void }) {
             </div>
           </div>
         </div>
+        <PublishDialog open={publish} generationId={gen.id} onClose={() => setPublish(false)} />
     </>
   );
 }

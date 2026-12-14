@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, Bot, CalendarDays, CheckCircle2, CircleDollarSign, Cpu, Download, HardDrive, KeyRound, Layers, Loader2, RefreshCw, Timer, Trash2, Wallet, XCircle } from "lucide-react";
+import { Activity, Bot, Share2, CalendarDays, CheckCircle2, CircleDollarSign, Cpu, Download, HardDrive, KeyRound, Layers, Loader2, RefreshCw, Timer, Trash2, Wallet, XCircle } from "lucide-react";
 import { motion } from "motion/react";
 import clsx from "clsx";
 import { toast } from "sonner";
-import { api, usd, type BudgetSummary, type KeyInfo, type ModelSummary, type StopState } from "../lib/api";
+import { api, usd, type BudgetSummary, type KeyInfo, type ModelSummary, type StopState, type UpProfiles } from "../lib/api";
 import { StopButton } from "../components/Layout";
 import { PageHeader, Progress, SkeletonRows, StatTile, stagger } from "../components/ui";
 
@@ -15,6 +15,7 @@ const TABS = [
   { to: "ai", label: "Модели ИИ", icon: Bot },
   { to: "budget", label: "Бюджет", icon: Wallet },
   { to: "catalog", label: "Каталог Higgsfield", icon: Layers },
+  { to: "social", label: "Соцсети", icon: Share2 },
   { to: "update", label: "Обновление", icon: Download },
 ];
 
@@ -82,6 +83,8 @@ const KEY_HELP: Record<string, string> = {
   anthropic: "Ключ API из platform.claude.com (sk-ant-…)",
   openai: "Ключ API из platform.openai.com (sk-…)",
   gemini: "Ключ из aistudio.google.com",
+  uploadpost: "API-ключ из app.upload-post.com → API Keys",
+  telegram: "Токен бота от @BotFather (123456:ABC…)",
 };
 
 function Keys() {
@@ -402,6 +405,52 @@ function Update() {
   );
 }
 
+// ------------------------------------------------------------------ соцсети
+function Social() {
+  const data = useQuery({ queryKey: ["up-profiles"], queryFn: () => api<UpProfiles>("/api/publish/profiles") });
+  const names = useQuery({ queryKey: ["publish-settings"], queryFn: () => api<{ platforms: Record<string, string> }>("/api/publish/settings") });
+  const d = data.data;
+  if (!d) return <Loading />;
+  const label = (k: string) => names.data?.platforms[k] ?? k;
+  return (
+    <div className="space-y-4">
+      <div className="card reveal flex flex-wrap items-center gap-3 p-4 text-sm">
+        <StatusDot ok={d.connected} />
+        <div className="min-w-0 flex-1">
+          <div className="font-medium">{d.connected ? "Upload-Post подключён" : "Upload-Post не подключён"}</div>
+          <div className="text-xs text-muted">
+            {d.connected ? [d.plan && `тариф ${d.plan}`, d.limit && `профилей до ${d.limit}`].filter(Boolean).join(", ") : d.error}
+          </div>
+        </div>
+        <button className="btn btn-ghost" onClick={() => data.refetch()} disabled={data.isFetching}>
+          <RefreshCw size={16} className={data.isFetching ? "animate-spin" : ""} /> Обновить
+        </button>
+        <a className="btn btn-primary" href="https://app.upload-post.com/manage-users" target="_blank" rel="noreferrer">Подключить соцсети</a>
+      </div>
+      {d.profiles.map((p, i) => (
+        <div key={p.username} className="card reveal p-4" style={stagger(i + 1)}>
+          <div className="mb-3 flex items-baseline gap-2">
+            <span className="font-medium">{p.display_name || p.username}</span>
+            <span className="text-xs text-muted">{p.username}</span>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {Object.entries(p.accounts).map(([k, a]) => (
+              <div key={k} className="flex items-center gap-2 rounded-xl border border-line bg-surface-2 px-3 py-2 text-sm">
+                <StatusDot ok={!a.reauth} />
+                <span className="font-medium">{label(k)}</span>
+                <span className="truncate text-muted">{a.name}</span>
+                {a.reauth && <span className="ml-auto shrink-0 text-xs text-danger">переподключить</span>}
+              </div>
+            ))}
+            {!Object.keys(p.accounts).length && <div className="text-sm text-muted">Соцсети не подключены</div>}
+          </div>
+        </div>
+      ))}
+      {d.connected && !d.profiles.length && <div className="card p-6 text-center text-sm text-muted">Профилей нет: создайте его в Upload-Post</div>}
+    </div>
+  );
+}
+
 export default function Admin() {
   return (
     <div className="mx-auto max-w-5xl space-y-5">
@@ -429,6 +478,7 @@ export default function Admin() {
         <Route path="ai" element={<Ai />} />
         <Route path="budget" element={<Budget />} />
         <Route path="catalog" element={<Catalog />} />
+        <Route path="social" element={<Social />} />
         <Route path="update" element={<Update />} />
       </Routes>
     </div>

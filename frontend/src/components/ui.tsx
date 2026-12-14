@@ -136,3 +136,20 @@ export function Logo({ size = 36 }: { size?: number }) {
     </div>
   );
 }
+
+/** Блок настроек: иконка с названием слева, содержимое справа */
+export function Section({ icon: Icon, title, i = 0, children, aside }: {
+  icon: LucideIcon; title: string; i?: number; children: ReactNode; aside?: ReactNode;
+}) {
+  return (
+    <section className="card reveal grid gap-4 p-5 md:grid-cols-[200px_1fr]" style={stagger(i)}>
+      <div className="space-y-2 self-start">
+        <div className="flex items-center gap-2 text-sm font-medium">
+          <span className="grid h-7 w-7 place-items-center rounded-lg bg-accent/12 text-accent-strong"><Icon size={14} /></span>{title}
+        </div>
+        {aside && <div className="text-xs leading-relaxed text-muted">{aside}</div>}
+      </div>
+      <div className="min-w-0 space-y-4">{children}</div>
+    </section>
+  );
+}

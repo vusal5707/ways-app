@@ -130,3 +130,92 @@ export const STATUS_LABEL: Record<string, string> = {
   nsfw: "Модерация",
   canceled: "Отменено",
 };
+
+// ------------------------------------------------------------------ публикации
+export type PubStatus = "new" | "awaiting" | "scheduled" | "publishing" | "published" | "partial" | "failed"
+  | "rejected" | "canceled" | "replaced";
+
+export type PubResult = { platform: string; success: boolean; url: string | null; error: string; skipped: boolean };
+
+export type Publication = {
+  id: string;
+  generation_id: string;
+  status: PubStatus;
+  profile: string;
+  platforms: string[];
+  title: string;
+  caption: string;
+  hashtags: string[];
+  overrides: Record<string, string>;
+  options: Record<string, string>;
+  ai_label: boolean;
+  approval: boolean;
+  when: "now" | "slot" | "at";
+  scheduled_at: string | null;
+  results: PubResult[];
+  error: string;
+  source: "manual" | "auto" | "redo";
+  replaced_by: string | null;
+  telegram: boolean;
+  created_at: string;
+  published_at: string | null;
+  text: string;
+  generation?: { id: string; status: string; prompt: string; model_title: string; cost: number; video_url: string | null };
+};
+
+export type CaptionConf = {
+  auto: boolean; language: string; tone: string; length: "short" | "medium" | "long"; hashtags: number;
+  emoji: boolean; signature: string; extra: string;
+};
+
+export type PublishConf = {
+  profile: string; platforms: string[]; approval: boolean; auto_send: boolean; when: "now" | "slot";
+  slots: string[]; timezone: string; caption: CaptionConf; tiktok_privacy: string;
+  youtube_privacy: "public" | "unlisted" | "private"; instagram_type: "REELS" | "STORIES"; first_comment: string;
+};
+
+export type Alerts = { gen_failed: boolean; pub_failed: boolean; published: boolean; system: boolean };
+
+export type PublishSettings = {
+  publish: PublishConf;
+  alerts: Alerts;
+  platforms: Record<string, string>;
+  telegram: { linked: boolean; username: string; name: string; bot_ready: boolean };
+  uploadpost_ready: boolean;
+};
+
+export type UpProfile = { username: string; display_name: string; accounts: Record<string, { name: string; reauth: boolean }> };
+export type UpProfiles = { connected: boolean; plan?: string; limit?: number; error: string; profiles: UpProfile[] };
+
+export const PUB_LABEL: Record<PubStatus, string> = {
+  new: "Готовится",
+  awaiting: "Ждёт решения",
+  scheduled: "Запланировано",
+  publishing: "Публикуется",
+  published: "Опубликовано",
+  partial: "Не везде",
+  failed: "Ошибка",
+  rejected: "Отклонено",
+  canceled: "Отменено",
+  replaced: "Переделано",
+};
+
+export const PUB_COLOR: Record<PubStatus, string> = {
+  new: "bg-zinc-500", awaiting: "bg-warn", scheduled: "bg-sky-400", publishing: "bg-sky-400",
+  published: "bg-ok", partial: "bg-warn", failed: "bg-danger", rejected: "bg-zinc-500",
+  canceled: "bg-zinc-500", replaced: "bg-zinc-500",
+};
+
+export const fmtDate = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleString("ru", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+
+/** datetime-local ↔ ISO */
+export const toLocalInput = (iso: string | null) => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+export const fromLocalInput = (value: string) => (value ? new Date(value).toISOString() : null);
+
+export const PUBLISH_SETTINGS_KEY = ["publish-settings"];

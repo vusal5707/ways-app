@@ -15,11 +15,14 @@ SERVICES = {
     "anthropic": "Claude (Anthropic)",
     "openai": "GPT (OpenAI)",
     "gemini": "Gemini (Google)",
+    "uploadpost": "Upload-Post (публикация)",
+    "telegram": "Telegram-бот",
 }
 
 # Задачи, для которых выбирается ИИ. Новые задачи следующих этапов добавляются сюда.
 LLM_TASKS = {
     "prompt": "Помощник промптов",
+    "caption": "Подписи к роликам",
 }
 
 DEFAULTS: dict[str, dict] = {
