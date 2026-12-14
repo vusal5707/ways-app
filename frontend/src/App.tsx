@@ -14,6 +14,7 @@ import LinkVideo from "./pages/LinkVideo";
 import Ugc from "./pages/Ugc";
 import Tools from "./pages/Tools";
 import Settings from "./pages/Settings";
+import Publications from "./pages/Publications";
 import Admin from "./pages/Admin";
 
 export function useMe() {
@@ -61,6 +62,7 @@ export default function App() {
           <Route path="ugc" element={<Ugc />} />
           <Route path="tools" element={<Tools />} />
           <Route path="library" element={<Library />} />
+          <Route path="publications" element={<Publications />} />
           <Route path="settings" element={<Settings me={me.data} />} />
           {owner && <Route path="admin/*" element={<Admin />} />}
           <Route path="*" element={<Navigate to="/" replace />} />
