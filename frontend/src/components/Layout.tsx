@@ -1,9 +1,11 @@
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { motion } from "motion/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Film, Home, LogOut, Moon, OctagonX, Play, Plus, Send, Settings, Shield, Sparkles, Sun } from "lucide-react";
+import { Film, Home, LogOut, Moon, OctagonX, Play, Plus, Send, Settings, Shield, Sparkles, Sun, type LucideIcon } from "lucide-react";
 import clsx from "clsx";
 import { toast } from "sonner";
 import { api, usd, type BudgetSummary, type Me, type StopState } from "../lib/api";
+import { Logo } from "./ui";
 
 type Dash = { budget: BudgetSummary; stop: StopState; publications?: { awaiting: number } };
 
@@ -41,30 +43,87 @@ export function StopButton({ stop }: { stop?: StopState }) {
   );
 }
 
-function Badge({ show }: { show: number }) {
-  if (!show) return null;
-  return <span className="absolute -right-2 -top-1.5 min-w-4 rounded-full bg-accent px-1 text-center text-[10px] leading-4 text-white">{show}</span>;
-}
+type NavItem = { to: string; label: string; icon: LucideIcon; end?: boolean };
 
-const NAV = [
+const NAV: NavItem[] = [
   { to: "/", label: "Главная", icon: Home, end: true },
   { to: "/create", label: "Создать", icon: Sparkles },
   { to: "/library", label: "Библиотека", icon: Film },
   { to: "/publications", label: "Публикации", icon: Send },
   { to: "/settings", label: "Настройки", icon: Settings },
 ];
+const ADMIN: NavItem = { to: "/admin", label: "Админка", icon: Shield };
+
+/** Сколько роликов ждут решения — кружок на пункте «Публикации» */
+function Badge({ to }: { to: string }) {
+  const dash = useDashboard();
+  const n = to === "/publications" ? dash.data?.publications?.awaiting ?? 0 : 0;
+  if (!n) return null;
+  return (
+    <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }}
+                 className="absolute -right-2 -top-1.5 min-w-4 rounded-full bg-accent px-1 text-center text-[10px] font-medium leading-4 text-white"
+                 style={{ boxShadow: "0 0 10px rgba(139,92,246,.8)" }}>{n}</motion.span>
+  );
+}
+
+function SideLink({ item }: { item: NavItem }) {
+  const { to, label, icon: Icon, end } = item;
+  return (
+    <NavLink to={to} end={end} title={label}
+             className={({ isActive }) => clsx("nav-item group relative flex h-10 items-center gap-3 rounded-xl px-[11px] text-sm transition-colors",
+               isActive ? "text-main" : "text-muted hover:text-main")}>
+      {({ isActive }) => (
+        <>
+          {isActive && (
+            <motion.span layoutId="side-active" className="absolute inset-0 rounded-xl border border-accent/30 bg-accent/12"
+                         style={{ boxShadow: "0 0 24px -10px rgba(139,92,246,.9)" }}
+                         transition={{ type: "spring", stiffness: 500, damping: 38 }} />
+          )}
+          <span className="relative shrink-0">
+            <Icon size={18} className={clsx("transition-transform group-hover:scale-110", isActive && "text-accent-strong")} />
+            <Badge to={to} />
+          </span>
+          <span className="relative hidden xl:inline">{label}</span>
+        </>
+      )}
+    </NavLink>
+  );
+}
+
+function BudgetPill({ b }: { b: BudgetSummary }) {
+  const pct = b.daily_limit ? Math.min(100, (b.today / b.daily_limit) * 100) : null;
+  return (
+    <div className="hidden items-center gap-3 rounded-full border border-line bg-surface-2/60 py-1.5 pl-3 pr-4 sm:flex"
+         title="Расход сегодня / дневной лимит">
+      <span className="text-xs text-muted">Сегодня</span>
+      <span className="text-sm tabular-nums">{usd(b.today)}<span className="text-muted"> / {usd(b.daily_limit)}</span></span>
+      {pct !== null && (
+        <span className="h-1.5 w-14 overflow-hidden rounded-full bg-surface-3">
+          <span className={clsx("block h-full rounded-full transition-[width] duration-700", pct > 90 ? "bg-danger" : "bg-accent")}
+                style={{ width: `${pct}%` }} />
+        </span>
+      )}
+    </div>
+  );
+}
 
 export default function Layout({ me }: { me: Me }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const location = useLocation();
   const dash = useDashboard();
   const owner = me.role === "owner";
-  const nav = owner ? [...NAV, { to: "/admin", label: "Админка", icon: Shield }] : NAV;
+  const nav = owner ? [...NAV, ADMIN] : NAV;
+  // на телефоне «Создать» — круглая кнопка по центру нижнего меню
+  const mobile = nav.filter((n) => n.to !== "/create");
+  const mid = Math.ceil(mobile.length / 2);
 
   const theme = useMutation({
     mutationFn: (value: "dark" | "light") => api<Me>("/api/auth/me", { method: "PATCH", json: { theme: value } }),
+    onMutate: (value) => qc.setQueryData<Me>(["me"], (old) => old && { ...old, prefs: { ...old.prefs, theme: value } }),
     onSuccess: (data) => qc.setQueryData(["me"], data),
   });
+  const toggleTheme = () => theme.mutate(me.prefs.theme === "dark" ? "light" : "dark");
 
   async function logout() {
     await api("/api/auth/logout", { method: "POST" });
@@ -72,64 +131,104 @@ export default function Layout({ me }: { me: Me }) {
   }
 
   const b = dash.data?.budget;
-  const waiting = dash.data?.publications?.awaiting ?? 0;
   const stopped = dash.data?.stop?.stop_all;
+  const section = "/" + (location.pathname.split("/")[1] ?? "");
 
   return (
     <div className="flex h-full">
-      {/* узкое меню слева — на компьютере */}
-      <aside className="hidden w-16 shrink-0 flex-col items-center gap-2 border-r border-line bg-surface py-4 md:flex">
-        <div className="mb-4 grid h-9 w-9 place-items-center rounded-xl bg-accent font-bold text-white">W</div>
-        {nav.map(({ to, label, icon: Icon, end }) => (
-          <NavLink key={to} to={to} end={end} title={label}
-                   className={({ isActive }) => clsx("grid h-10 w-10 place-items-center rounded-xl transition",
-                     isActive ? "bg-accent/15 text-accent-strong" : "text-muted hover:bg-surface-2 hover:text-main")}>
-            <span className="relative"><Icon size={20} /><Badge show={to === "/publications" ? waiting : 0} /></span>
-          </NavLink>
-        ))}
+      <div className="app-backdrop" />
+
+      {/* меню слева — на компьютере: иконки, на широком экране с подписями */}
+      <aside className="glass hidden w-[68px] shrink-0 flex-col gap-1 border-r border-line px-3 py-4 md:flex xl:w-60">
+        <div className="mb-6 flex items-center gap-3 px-0.5">
+          <Logo size={34} />
+          <div className="hidden leading-tight xl:block">
+            <div className="font-semibold tracking-tight">Ways</div>
+            <div className="text-xs text-muted">видео-фабрика</div>
+          </div>
+        </div>
+        {nav.map((item) => <SideLink key={item.to} item={item} />)}
         <div className="flex-1" />
-        <button className="grid h-10 w-10 place-items-center rounded-xl text-muted hover:text-main" title="Тема"
-                onClick={() => theme.mutate(me.prefs.theme === "dark" ? "light" : "dark")}>
-          {me.prefs.theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+        <div className="mb-2 hidden truncate px-3 text-xs text-muted xl:block">{me.name || me.email}</div>
+        <button className="nav-item flex h-10 items-center gap-3 rounded-xl px-[11px] text-sm text-muted transition hover:bg-surface-2 hover:text-main"
+                title="Тема" onClick={toggleTheme}>
+          <motion.span key={me.prefs.theme} initial={{ rotate: -90, opacity: 0 }} animate={{ rotate: 0, opacity: 1 }}>
+            {me.prefs.theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+          </motion.span>
+          <span className="hidden xl:inline">{me.prefs.theme === "dark" ? "Светлая тема" : "Тёмная тема"}</span>
         </button>
-        <button className="grid h-10 w-10 place-items-center rounded-xl text-muted hover:text-main" title="Выйти"
-                onClick={logout}>
-          <LogOut size={18} />
+        <button className="nav-item flex h-10 items-center gap-3 rounded-xl px-[11px] text-sm text-muted transition hover:bg-surface-2 hover:text-main"
+                title="Выйти" onClick={logout}>
+          <LogOut size={18} /> <span className="hidden xl:inline">Выйти</span>
         </button>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-app/80 px-4 py-3 backdrop-blur">
-          <div className="font-semibold md:hidden">Ways</div>
-          {stopped && <span className="rounded-full bg-danger/15 px-3 py-1 text-xs text-danger">Всё остановлено</span>}
-          <div className="flex-1" />
-          {b && (
-            <div className="hidden text-right text-xs text-muted sm:block" title="Расход сегодня / дневной лимит">
-              <div className="text-sm text-main">{usd(b.today)} <span className="text-muted">/ {usd(b.daily_limit)}</span></div>
-              сегодня
-            </div>
+        <header className="glass sticky top-0 z-20 flex items-center gap-3 border-b border-line px-4 py-2.5 md:px-8">
+          <div className="flex items-center gap-2 md:hidden"><Logo size={28} /><span className="font-semibold tracking-tight">Ways</span></div>
+          {stopped && (
+            <motion.span initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }}
+                         className="inline-flex items-center gap-2 rounded-full border border-danger/30 bg-danger/10 px-3 py-1 text-xs text-danger">
+              <span className="dot dot-live bg-danger" /> Всё остановлено
+            </motion.span>
           )}
+          <div className="flex-1" />
+          {b && <BudgetPill b={b} />}
+          <button className="btn btn-quiet btn-icon md:hidden" onClick={toggleTheme} title="Тема">
+            {me.prefs.theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+          </button>
           {owner && <StopButton stop={dash.data?.stop} />}
-          <button className="btn btn-primary" onClick={() => navigate("/create")}>
-            <Plus size={16} /> <span className="hidden sm:inline">Создать</span>
+          <button className="btn btn-primary hidden md:inline-flex" onClick={() => navigate("/create")}>
+            <Plus size={16} /> Создать
           </button>
         </header>
-        <main className="flex-1 overflow-y-auto px-4 pb-24 pt-4 md:px-8 md:pb-8">
-          <Outlet />
+        <main className="flex-1 overflow-y-auto px-4 pb-28 pt-5 md:px-8 md:pb-10 md:pt-7">
+          <motion.div key={section} initial={{ opacity: 0, y: 10, filter: "blur(4px)" }}
+                      animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+                      transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}>
+            <Outlet />
+          </motion.div>
         </main>
       </div>
 
       {/* нижнее меню — на телефоне */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 flex justify-around border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
-        {nav.map(({ to, label, icon: Icon, end }) => (
-          <NavLink key={to} to={to} end={end}
-                   className={({ isActive }) => clsx("flex flex-1 flex-col items-center gap-1 py-2 text-[11px]",
-                     isActive ? "text-accent-strong" : "text-muted")}>
-            <span className="relative"><Icon size={20} /><Badge show={to === "/publications" ? waiting : 0} /></span>
-            {label}
+      <nav className="glass fixed inset-x-0 bottom-0 z-30 border-t border-line pb-[env(safe-area-inset-bottom)] md:hidden">
+        <div className="flex items-end justify-around px-2">
+          {mobile.slice(0, mid).map((item) => <BottomLink key={item.to} item={item} />)}
+          <NavLink to="/create" className="-mt-5 mb-1 flex flex-col items-center gap-1 text-[11px]">
+            {({ isActive }) => (
+              <>
+                <span className="grid h-12 w-12 place-items-center rounded-2xl text-white transition active:scale-95"
+                      style={{ background: "linear-gradient(135deg,#a78bfa,#7c3aed 55%,#d946ef)",
+                               boxShadow: "0 8px 24px -6px rgba(139,92,246,.9), 0 0 0 4px var(--bg)" }}>
+                  <Plus size={22} />
+                </span>
+                <span className={isActive ? "text-accent-strong" : "text-muted"}>Создать</span>
+              </>
+            )}
           </NavLink>
-        ))}
+          {mobile.slice(mid).map((item) => <BottomLink key={item.to} item={item} />)}
+        </div>
       </nav>
     </div>
+  );
+}
+
+function BottomLink({ item }: { item: NavItem }) {
+  const { to, label, icon: Icon, end } = item;
+  return (
+    <NavLink to={to} end={end} className="relative flex flex-1 flex-col items-center gap-1 py-2.5 text-[11px]">
+      {({ isActive }) => (
+        <>
+          {isActive && <motion.span layoutId="bottom-active" className="absolute top-0 h-0.5 w-8 rounded-full bg-accent"
+                                    style={{ boxShadow: "0 0 12px rgba(139,92,246,.9)" }} />}
+          <span className="relative">
+            <Icon size={20} className={clsx("transition", isActive ? "text-accent-strong" : "text-muted")} />
+            <Badge to={to} />
+          </span>
+          <span className={isActive ? "text-main" : "text-muted"}>{label}</span>
+        </>
+      )}
+    </NavLink>
   );
 }

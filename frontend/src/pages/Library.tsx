@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Download, Heart, RotateCcw, Search, Send, Trash2, X } from "lucide-react";
+import { Copy, Download, Film, Heart, RotateCcw, Search, Send, Trash2, X } from "lucide-react";
+import { motion } from "motion/react";
 import clsx from "clsx";
 import { toast } from "sonner";
 import { ACTIVE, api, usd, type Generation } from "../lib/api";
-import GenCard, { Media, StatusBadge } from "../components/GenCard";
+import GenCard, { Media, StatusBadge, useLiveProgress } from "../components/GenCard";
+import { EmptyState, Modal, PageHeader, Progress, SkeletonCards } from "../components/ui";
 import PublishDialog from "../components/PublishDialog";
 
 const FILTERS = [
@@ -26,6 +28,7 @@ function query(filter: string, q: string, page: number) {
 }
 
 function Detail({ gen, onClose }: { gen: Generation; onClose: () => void }) {
+  const progress = useLiveProgress(gen);
   const qc = useQueryClient();
   const [publish, setPublish] = useState(false);
   const refresh = () => {
@@ -54,21 +57,27 @@ function Detail({ gen, onClose }: { gen: Generation; onClose: () => void }) {
   const file = gen.files[0];
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" onClick={onClose}>
-      <div className="card max-h-[92vh] w-full max-w-4xl overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between border-b border-line p-3">
+    <>
+        <div className="flex items-center justify-between border-b border-line px-4 py-3">
           <StatusBadge status={gen.status} />
-          <button onClick={onClose} className="text-muted hover:text-main"><X size={18} /></button>
+          <button onClick={onClose} className="btn btn-quiet btn-icon"><X size={18} /></button>
         </div>
         <div className="grid gap-4 p-4 md:grid-cols-[1fr_280px]">
-          <div className="overflow-hidden rounded-xl bg-black">
+          <div className="overflow-hidden rounded-xl bg-black/90">
             {file ? <Media gen={gen} controls className="max-h-[70vh] object-contain" />
-              : <div className="grid aspect-video place-items-center p-6 text-center text-sm text-muted">{gen.error || "Ещё генерируется…"}</div>}
+              : ACTIVE.has(gen.status) ? (
+                <div className="grid aspect-video place-items-center p-6">
+                  <div className="w-2/3 space-y-3 text-center text-sm text-muted">
+                    {gen.status === "queued" ? "В очереди…" : `Генерируется · ${Math.round(progress ?? 0)}%`}
+                    <Progress value={progress} />
+                  </div>
+                </div>
+              ) : <div className="grid aspect-video place-items-center p-6 text-center text-sm text-danger/90">{gen.error || "Ошибка"}</div>}
           </div>
           <div className="space-y-3 text-sm">
             <div>
               <div className="label">Промпт</div>
-              <div className="whitespace-pre-wrap">{gen.prompt || "—"}</div>
+              <div className="whitespace-pre-wrap leading-relaxed">{gen.prompt || "—"}</div>
             </div>
             <div><div className="label">Модель</div>{gen.model_title}</div>
             <div className="flex gap-6">
@@ -105,9 +114,8 @@ function Detail({ gen, onClose }: { gen: Generation; onClose: () => void }) {
             </div>
           </div>
         </div>
-      </div>
-      {publish && <PublishDialog generationId={gen.id} onClose={() => setPublish(false)} />}
-    </div>
+        <PublishDialog open={publish} generationId={gen.id} onClose={() => setPublish(false)} />
+    </>
   );
 }
 
@@ -123,34 +131,44 @@ export default function Library() {
   });
   const pages = data.data ? Math.max(1, Math.ceil(data.data.total / data.data.per_page)) : 1;
 
+  const items = data.data?.items;
   return (
-    <div className="mx-auto max-w-7xl space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="mr-4 text-xl font-semibold">Библиотека</h1>
-        {FILTERS.map((f) => (
-          <button key={f.id} className={clsx("chip", filter === f.id && "chip-on")} onClick={() => { setFilter(f.id); setPage(1); }}>
-            {f.label}
-          </button>
-        ))}
-        <div className="flex-1" />
-        <div className="flex items-center gap-2 rounded-xl border border-line bg-surface-2 px-3">
+    <div className="mx-auto max-w-7xl space-y-5">
+      <PageHeader title="Библиотека" subtitle={data.data ? `${data.data.total} шт.` : " "}>
+        <div className="flex flex-1 items-center gap-2 rounded-xl border border-line bg-surface-2 px-3 transition sm:flex-none focus-within:border-accent focus-within:shadow-[0_0_0_3px_rgba(139,92,246,.2)]">
           <Search size={14} className="text-muted" />
-          <input className="w-48 bg-transparent py-2 text-sm outline-none" placeholder="Поиск по промпту" value={q}
+          <input className="w-full bg-transparent py-2 text-sm outline-none sm:w-56" placeholder="Поиск по промпту" value={q}
                  onChange={(e) => { setQ(e.target.value); setPage(1); }} />
         </div>
+      </PageHeader>
+      <div className="no-scrollbar -mx-4 flex gap-1 overflow-x-auto px-4 md:mx-0 md:px-0">
+        {FILTERS.map((f) => (
+          <button key={f.id} onClick={() => { setFilter(f.id); setPage(1); }}
+                  className={clsx("relative shrink-0 rounded-full px-3.5 py-1.5 text-sm transition-colors",
+                    filter === f.id ? "text-main" : "text-muted hover:text-main")}>
+            {filter === f.id && <motion.span layoutId="lib-filter" className="absolute inset-0 rounded-full border border-accent/40 bg-accent/12"
+                                             transition={{ type: "spring", stiffness: 500, damping: 38 }} />}
+            <span className="relative">{f.label}</span>
+          </button>
+        ))}
       </div>
-      <div className="masonry">
-        {data.data?.items.map((g) => <GenCard key={g.id} gen={g} onOpen={() => setOpen(g)} />)}
-      </div>
-      {data.data && !data.data.items.length && <div className="card p-10 text-center text-muted">Пока пусто</div>}
+      {!items ? <SkeletonCards count={8} masonry /> : items.length ? (
+        <div className="masonry" key={`${filter}-${q}-${page}`}>
+          {items.map((g, i) => <GenCard key={g.id} gen={g} i={i} onOpen={() => setOpen(g)} />)}
+        </div>
+      ) : (
+        <EmptyState icon={Film} title={q ? "Ничего не найдено" : "Пока пусто"} text={q ? "Попробуйте другие слова." : "Здесь будут все ваши ролики и картинки."} />
+      )}
       {pages > 1 && (
         <div className="flex justify-center gap-2">
           <button className="btn btn-ghost" disabled={page <= 1} onClick={() => setPage(page - 1)}>Назад</button>
-          <span className="self-center text-sm text-muted">{page} / {pages}</span>
+          <span className="self-center text-sm text-muted tabular-nums">{page} / {pages}</span>
           <button className="btn btn-ghost" disabled={page >= pages} onClick={() => setPage(page + 1)}>Дальше</button>
         </div>
       )}
-      {open && <Detail gen={data.data?.items.find((g) => g.id === open.id) ?? open} onClose={() => setOpen(null)} />}
+      <Modal open={!!open} onClose={() => setOpen(null)} className="sm:max-w-4xl">
+        {open && <Detail gen={items?.find((g) => g.id === open.id) ?? open} onClose={() => setOpen(null)} />}
+      </Modal>
     </div>
   );
 }

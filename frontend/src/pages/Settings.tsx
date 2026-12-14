@@ -1,9 +1,12 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
+import { KeyRound, Monitor, Moon, Sun, Tag, User } from "lucide-react";
+import { motion } from "motion/react";
+import { PageHeader, Section } from "../components/ui";
+import PublishSettings from "../components/PublishSettings";
 import { toast } from "sonner";
 import { api, type Me } from "../lib/api";
-import PublishSettingsCard from "../components/PublishSettings";
 
 export default function Settings({ me }: { me: Me }) {
   const qc = useQueryClient();
@@ -23,26 +26,41 @@ export default function Settings({ me }: { me: Me }) {
   });
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4">
-      <h1 className="text-xl font-semibold">Настройки</h1>
-      <div className="card space-y-4 p-5">
+    <div className="mx-auto max-w-3xl space-y-4">
+      <PageHeader title="Настройки" subtitle={me.email} />
+      <Section icon={User} title="Профиль" i={0}>
         <div>
           <span className="label">Имя</span>
           <div className="flex gap-2">
             <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
-            <button className="btn btn-ghost" onClick={() => save.mutate({ name })}>Сохранить</button>
+            <button className="btn btn-ghost" disabled={name === me.name} onClick={() => save.mutate({ name })}>Сохранить</button>
           </div>
         </div>
-        <div>
-          <span className="label">Тема</span>
-          <div className="flex gap-2">
-            {(["dark", "light"] as const).map((t) => (
-              <button key={t} className={clsx("chip", me.prefs.theme === t && "chip-on")} onClick={() => save.mutate({ theme: t })}>
-                {t === "dark" ? "Тёмная" : "Светлая"}
+      </Section>
+
+      <Section icon={Monitor} title="Оформление" i={1}>
+        <div className="grid grid-cols-2 gap-3">
+          {(["dark", "light"] as const).map((t) => {
+            const on = me.prefs.theme === t;
+            return (
+              <button key={t} onClick={() => save.mutate({ theme: t })}
+                      className={clsx("relative overflow-hidden rounded-xl border p-3 text-left transition",
+                        on ? "border-accent/70 shadow-[0_0_24px_-10px_rgba(139,92,246,.9)]" : "border-line hover:border-line-strong")}>
+                <div className={clsx("mb-3 h-16 rounded-lg border p-2", t === "dark" ? "border-zinc-800 bg-[#0f0f12]" : "border-zinc-200 bg-white")}>
+                  <div className={clsx("mb-1.5 h-2 w-1/2 rounded", t === "dark" ? "bg-zinc-700" : "bg-zinc-200")} />
+                  <div className="h-2 w-1/3 rounded bg-accent" />
+                </div>
+                <div className="flex items-center gap-2 text-sm">
+                  {t === "dark" ? <Moon size={14} /> : <Sun size={14} />} {t === "dark" ? "Тёмная" : "Светлая"}
+                  {on && <motion.span layoutId="theme-on" className="ml-auto dot bg-accent" />}
+                </div>
               </button>
-            ))}
-          </div>
+            );
+          })}
         </div>
+      </Section>
+
+      <Section icon={Tag} title="Метка ИИ" i={2}>
         <div>
           <span className="label">Метка «Создано ИИ» по умолчанию</span>
           <div className="flex gap-2">
@@ -53,19 +71,20 @@ export default function Settings({ me }: { me: Me }) {
               </button>
             ))}
           </div>
-          <p className="mt-2 text-xs text-muted">
+          <p className="mt-2 text-xs leading-relaxed text-muted">
             Можно поменять для каждого ролика. TikTok, YouTube и Instagram требуют помечать реалистичный ИИ-контент
             и могут поставить метку сами по данным файла.
           </p>
         </div>
-      </div>
-      <PublishSettingsCard />
-      <div className="card space-y-3 p-5">
-        <div className="font-medium">Смена пароля</div>
+      </Section>
+
+      <PublishSettings start={3} />
+
+      <Section icon={KeyRound} title="Пароль" i={7}>
         <input className="input" type="password" placeholder="Текущий пароль" value={current} onChange={(e) => setCurrent(e.target.value)} />
         <input className="input" type="password" placeholder="Новый пароль, от 8 символов" value={next} onChange={(e) => setNext(e.target.value)} />
-        <button className="btn btn-primary" disabled={!current || next.length < 8} onClick={() => password.mutate()}>Сменить пароль</button>
-      </div>
+        <button className="btn btn-primary" disabled={!current || next.length < 8 || password.isPending} onClick={() => password.mutate()}>Сменить пароль</button>
+      </Section>
     </div>
   );
 }

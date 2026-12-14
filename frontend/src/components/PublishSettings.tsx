@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link2, Loader2, Send, Unlink } from "lucide-react";
+import { Bell, Link2, Loader2, MessageCircle, Send, Share2, Sparkles, Unlink } from "lucide-react";
+import { Section, SkeletonRows } from "./ui";
 import clsx from "clsx";
 import { toast } from "sonner";
 import { api, PUBLISH_SETTINGS_KEY, type Alerts, type PublishConf, type PublishSettings, type UpProfiles } from "../lib/api";
@@ -23,7 +24,7 @@ function Toggle({ on, onChange, label, hint }: { on: boolean; onChange: (v: bool
   );
 }
 
-function Telegram({ s }: { s: PublishSettings }) {
+function Telegram({ s, i }: { s: PublishSettings; i: number }) {
   const qc = useQueryClient();
   const link = useMutation({
     mutationFn: () => api<{ url: string; bot: string }>("/api/telegram/link", { method: "POST" }),
@@ -45,13 +46,12 @@ function Telegram({ s }: { s: PublishSettings }) {
   });
   const tg = s.telegram;
   return (
-    <div className="card space-y-3 p-5">
-      <div className="font-medium">Telegram</div>
+    <Section icon={MessageCircle} title="Telegram" i={i} aside="Ролики на одобрение с кнопками и уведомления">
       {!tg.bot_ready ? (
         <p className="text-sm text-muted">Бот ещё не подключён: владелец добавляет токен бота в админке, раздел «Ключи».</p>
       ) : tg.linked ? (
         <>
-          <p className="text-sm">Привязан{tg.username ? ` @${tg.username}` : tg.name ? ` (${tg.name})` : ""}. Ролики на одобрение и уведомления приходят туда.</p>
+          <p className="flex items-center gap-2 text-sm"><span className="dot dot-live bg-ok" />Привязан{tg.username ? ` @${tg.username}` : tg.name ? ` (${tg.name})` : ""}. Ролики на одобрение и уведомления приходят туда.</p>
           <div className="flex flex-wrap gap-2">
             <button className="btn btn-ghost" onClick={() => test.mutate()} disabled={test.isPending}><Send size={16} /> Проверить</button>
             <button className="btn btn-ghost" onClick={() => link.mutate()}><Link2 size={16} /> Привязать другой</button>
@@ -66,11 +66,11 @@ function Telegram({ s }: { s: PublishSettings }) {
           </button>
         </>
       )}
-    </div>
+    </Section>
   );
 }
 
-export default function PublishSettingsCard() {
+export default function PublishSettingsCard({ start = 0 }: { start?: number }) {
   const qc = useQueryClient();
   const settings = usePublishSettings();
   const profiles = useQuery({ queryKey: ["up-profiles"], queryFn: () => api<UpProfiles>("/api/publish/profiles"),
@@ -100,7 +100,7 @@ export default function PublishSettingsCard() {
     onError: err,
   });
 
-  if (!settings.data || !conf || !alerts) return <div className="card p-5 text-muted">Загрузка…</div>;
+  if (!settings.data || !conf || !alerts) return <SkeletonRows count={3} />;
   const s = settings.data;
   const set = (patch: Partial<PublishConf>) => setConf({ ...conf, ...patch });
   const setCap = (patch: Partial<PublishConf["caption"]>) => setConf({ ...conf, caption: { ...conf.caption, ...patch } });
@@ -109,11 +109,10 @@ export default function PublishSettingsCard() {
 
   return (
     <>
-      <Telegram s={s} />
-      <div className="card space-y-5 p-5">
-        <div className="font-medium">Публикация в соцсети</div>
+      <Telegram s={s} i={start} />
+      <Section icon={Share2} title="Публикация" i={start + 1} aside="Куда и когда уходят ролики">
         {!s.uploadpost_ready ? (
-          <p className="text-sm text-amber-400">Нет ключа Upload-Post: владелец добавляет его в админке, раздел «Ключи».</p>
+          <p className="text-sm text-warn">Нет ключа Upload-Post: владелец добавляет его в админке, раздел «Ключи».</p>
         ) : (
           <div>
             <span className="label">Профиль Upload-Post</span>
@@ -183,8 +182,13 @@ export default function PublishSettingsCard() {
           </div>
         </div>
 
-        <div className="space-y-3 border-t border-line pt-4">
-          <div className="text-sm font-medium">Подписи от ИИ</div>
+        <div className="grid gap-4 border-t border-line pt-4 sm:grid-cols-2">
+          <PlatformOptions conf={conf} set={set} />
+        </div>
+        <SaveButton save={save} />
+      </Section>
+
+      <Section icon={Sparkles} title="Подписи от ИИ" i={start + 2} aside="Модель для подписей выбирается в админке, «Модели ИИ»">
           <Toggle on={conf.caption.auto} onChange={(v) => setCap({ auto: v })} label="Писать подпись и хештеги автоматически" />
           <div className="grid gap-3 sm:grid-cols-2">
             <div><span className="label">Язык</span><input className="input" value={conf.caption.language} onChange={(e) => setCap({ language: e.target.value })} /></div>
@@ -205,9 +209,35 @@ export default function PublishSettingsCard() {
           <Toggle on={conf.caption.emoji} onChange={(v) => setCap({ emoji: v })} label="Эмодзи в подписи" />
           <div><span className="label">Подпись в конце каждого поста</span><input className="input" value={conf.caption.signature} onChange={(e) => setCap({ signature: e.target.value })} placeholder="Ссылка в профиле 👆" /></div>
           <div><span className="label">Пожелания для ИИ</span><textarea className="input min-h-16" value={conf.caption.extra} onChange={(e) => setCap({ extra: e.target.value })} placeholder="Например: обращаться на «ты», заканчивать вопросом к зрителю" /></div>
+
+        <SaveButton save={save} />
+      </Section>
+
+      <Section icon={Bell} title="Уведомления" i={start + 3} aside="Приходят в привязанный Telegram">
+        <div className="space-y-3">
+          <Toggle on={alerts.gen_failed} onChange={(v) => setAlerts({ ...alerts, gen_failed: v })} label="Ролик не получился" />
+          <Toggle on={alerts.pub_failed} onChange={(v) => setAlerts({ ...alerts, pub_failed: v })} label="Публикация не удалась" />
+          <Toggle on={alerts.published} onChange={(v) => setAlerts({ ...alerts, published: v })} label="Ролик опубликован" />
+          <Toggle on={alerts.system} onChange={(v) => setAlerts({ ...alerts, system: v })} label="Сервер: мало места на диске" />
         </div>
 
-        <div className="grid gap-4 border-t border-line pt-4 sm:grid-cols-2">
+        <SaveButton save={save} />
+      </Section>
+    </>
+  );
+}
+
+function SaveButton({ save }: { save: { mutate: () => void; isPending: boolean } }) {
+  return (
+    <button className="btn btn-primary" onClick={() => save.mutate()} disabled={save.isPending}>
+      {save.isPending && <Loader2 size={16} className="animate-spin" />} Сохранить
+    </button>
+  );
+}
+
+function PlatformOptions({ conf, set }: { conf: PublishConf; set: (p: Partial<PublishConf>) => void }) {
+  return (
+    <>
           <div>
             <span className="label">YouTube</span>
             <select className="input" value={conf.youtube_privacy} onChange={(e) => set({ youtube_privacy: e.target.value as PublishConf["youtube_privacy"] })}>
@@ -234,18 +264,6 @@ export default function PublishSettingsCard() {
             </div>
           </div>
           <div><span className="label">Первый комментарий</span><input className="input" value={conf.first_comment} onChange={(e) => set({ first_comment: e.target.value })} placeholder="необязательно" /></div>
-        </div>
-
-        <div className="space-y-3 border-t border-line pt-4">
-          <div className="text-sm font-medium">Уведомления в Telegram</div>
-          <Toggle on={alerts.gen_failed} onChange={(v) => setAlerts({ ...alerts, gen_failed: v })} label="Ролик не получился" />
-          <Toggle on={alerts.pub_failed} onChange={(v) => setAlerts({ ...alerts, pub_failed: v })} label="Публикация не удалась" />
-          <Toggle on={alerts.published} onChange={(v) => setAlerts({ ...alerts, published: v })} label="Ролик опубликован" />
-          <Toggle on={alerts.system} onChange={(v) => setAlerts({ ...alerts, system: v })} label="Сервер: мало места на диске" />
-        </div>
-
-        <button className="btn btn-primary" onClick={() => save.mutate()} disabled={save.isPending}>Сохранить</button>
-      </div>
     </>
   );
 }

@@ -201,8 +201,8 @@ export const PUB_LABEL: Record<PubStatus, string> = {
 };
 
 export const PUB_COLOR: Record<PubStatus, string> = {
-  new: "bg-zinc-500", awaiting: "bg-amber-400", scheduled: "bg-sky-400", publishing: "bg-sky-400",
-  published: "bg-emerald-500", partial: "bg-amber-500", failed: "bg-danger", rejected: "bg-zinc-500",
+  new: "bg-zinc-500", awaiting: "bg-warn", scheduled: "bg-sky-400", publishing: "bg-sky-400",
+  published: "bg-ok", partial: "bg-warn", failed: "bg-danger", rejected: "bg-zinc-500",
   canceled: "bg-zinc-500", replaced: "bg-zinc-500",
 };
 

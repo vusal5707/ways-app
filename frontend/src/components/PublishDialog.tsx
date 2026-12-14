@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Send, Sparkles, X } from "lucide-react";
+import { Modal, SkeletonRows } from "./ui";
 import clsx from "clsx";
 import { toast } from "sonner";
 import {
   api, fromLocalInput, PUBLISH_SETTINGS_KEY, toLocalInput, type Publication, type PublishSettings,
 } from "../lib/api";
 
-type Props = { generationId: string; pub?: Publication; onClose: () => void; onDone?: (p: Publication) => void };
+type Props = { open: boolean; generationId: string; pub?: Publication; onClose: () => void; onDone?: (p: Publication) => void };
 
 export function usePublishSettings() {
   return useQuery({ queryKey: PUBLISH_SETTINGS_KEY, queryFn: () => api<PublishSettings>("/api/publish/settings") });
@@ -17,7 +18,15 @@ const tagsToText = (tags: string[]) => tags.map((t) => "#" + t).join(" ");
 const textToTags = (text: string) => text.split(/[\s,]+/).map((t) => t.replace(/^#/, "").trim()).filter(Boolean);
 
 /** Публикация ролика: соцсети, тексты, метка ИИ, одобрение и время. Для готовой публикации — правка. */
-export default function PublishDialog({ generationId, pub, onClose, onDone }: Props) {
+export default function PublishDialog(props: Props) {
+  return (
+    <Modal open={props.open} onClose={props.onClose} className="sm:max-w-2xl">
+      {props.open && <Form {...props} />}
+    </Modal>
+  );
+}
+
+function Form({ generationId, pub, onClose, onDone }: Props) {
   const qc = useQueryClient();
   const settings = usePublishSettings();
   const conf = settings.data?.publish;
@@ -67,7 +76,7 @@ export default function PublishDialog({ generationId, pub, onClose, onDone }: Pr
   });
 
   if (!settings.data || !conf) {
-    return <Shell onClose={onClose} title="Публикация"><div className="p-6 text-muted">Загрузка…</div></Shell>;
+    return <Shell onClose={onClose} title="Публикация"><div className="p-4"><SkeletonRows count={3} /></div></Shell>;
   }
   const names = settings.data.platforms;
   const missing = !settings.data.uploadpost_ready ? "В админке не добавлен ключ Upload-Post"
@@ -76,7 +85,7 @@ export default function PublishDialog({ generationId, pub, onClose, onDone }: Pr
   return (
     <Shell onClose={onClose} title={editing ? "Изменить публикацию" : "Опубликовать"}>
       <div className="space-y-4 p-4 text-sm">
-        {missing && <div className="rounded-xl bg-amber-500/10 p-3 text-amber-400">{missing}. Без этого ролик не уйдёт в соцсети.</div>}
+        {missing && <div className="rounded-xl border border-warn/30 bg-warn/10 p-3 text-warn">{missing}. Без этого ролик не уйдёт в соцсети.</div>}
         <div>
           <span className="label">Куда</span>
           <div className="flex flex-wrap gap-2">
@@ -164,16 +173,14 @@ export default function PublishDialog({ generationId, pub, onClose, onDone }: Pr
   );
 }
 
-export function Shell({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+function Shell({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-2 md:p-6" onClick={(e) => { e.stopPropagation(); onClose(); }}>
-      <div className="card max-h-[94vh] w-full max-w-2xl overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between border-b border-line px-4 py-3">
-          <div className="font-medium">{title}</div>
-          <button className="text-muted hover:text-main" onClick={onClose}><X size={18} /></button>
-        </div>
-        {children}
+    <>
+      <div className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-surface/90 px-4 py-3 backdrop-blur">
+        <div className="font-medium">{title}</div>
+        <button className="btn btn-quiet btn-icon" onClick={onClose}><X size={18} /></button>
       </div>
-    </div>
+      {children}
+    </>
   );
 }
