@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, or_, select
 
-from . import bot, catalog, db, higgsfield, publishing
+from . import bot, catalog, db, higgsfield, jobs, publishing
 from .config import settings
 from .models import CatalogModel, Generation, SpendEntry, User, now
 from .storage import get_storage
@@ -187,8 +187,10 @@ async def ensure_catalog() -> None:
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     await ensure_catalog()
+    await jobs.reset_interrupted()
     log.info("Обработчик запущен")
-    await asyncio.gather(loop(), telegram_loop())
+    # задачи (нарезка и т. п.) идут отдельным циклом: долгий ffmpeg не задерживает генерации и Telegram
+    await asyncio.gather(loop(), telegram_loop(), job_loop())
 
 
 async def loop() -> None:
@@ -198,6 +200,17 @@ async def loop() -> None:
         except Exception:  # noqa: BLE001
             log.exception("Ошибка обработчика")
         await asyncio.sleep(settings.worker_interval)
+
+
+async def job_loop() -> None:
+    while True:
+        try:
+            busy = await jobs.tick()
+        except Exception:  # noqa: BLE001
+            log.exception("Ошибка задачи")
+            busy = False
+        if not busy:
+            await asyncio.sleep(settings.worker_interval)
 
 
 async def telegram_loop() -> None:

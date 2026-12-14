@@ -14,4 +14,7 @@ httpx==0.29.0
 anthropic==2.20.0
 openai==3.68.0
 google-genai==3.9.0
+# скачивание видео по ссылке; deno нужен yt-dlp для YouTube
+yt-dlp[default]==2026.12.12
+deno==2.9.9
 tzdata==2026.6

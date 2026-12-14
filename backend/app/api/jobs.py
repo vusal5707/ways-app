@@ -1,0 +1,185 @@
+"""Задачи: нарезка длинного видео (дальше — ролики из ссылки и UGC). Загрузка больших файлов."""
+from __future__ import annotations
+
+import os
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .. import jobs
+from ..db import get_session
+from ..deps import current_user
+from ..models import Generation, Job, User, now
+from ..storage import get_storage
+from ..store import get_key, stopped
+from .studio import gen_view
+
+router = APIRouter(prefix="/api", tags=["jobs"])
+
+VIDEO_TYPES = {"video/mp4", "video/quicktime", "video/webm", "video/x-matroska", "video/x-msvideo", "video/mpeg"}
+BIG_UPLOAD_LIMIT = 8 * 1024**3
+MIN_FREE = 2 * 1024**3
+
+
+def job_view(j: Job, clips: list[Generation] | None = None) -> dict:
+    data = {"id": j.id, "kind": j.kind, "title": j.title, "status": j.status, "stage": j.stage,
+            "progress": j.progress, "options": {k: v for k, v in (j.options or {}).items() if k != "upload_key"},
+            "result": j.result or {}, "error": j.error, "cost": float(j.cost or 0),
+            "cancel_requested": j.cancel_requested,
+            "created_at": j.created_at.isoformat() if j.created_at else None,
+            "finished_at": j.finished_at.isoformat() if j.finished_at else None}
+    if clips is not None:
+        data["clips"] = [gen_view(g) for g in clips]
+    return data
+
+
+async def _clips(session: AsyncSession, job_ids: list[str]) -> dict[str, list[Generation]]:
+    if not job_ids:
+        return {}
+    rows = (await session.scalars(select(Generation).where(Generation.job_id.in_(job_ids))
+                                  .order_by(Generation.created_at))).all()
+    out: dict[str, list[Generation]] = {}
+    for g in rows:
+        out.setdefault(g.job_id, []).append(g)
+    return out
+
+
+@router.post("/uploads/video")
+async def upload_video(file: UploadFile = File(...), user: User = Depends(current_user)):
+    """Длинное видео для нарезки: пишется на диск кусками, до 8 ГБ."""
+    if file.content_type not in VIDEO_TYPES:
+        raise HTTPException(400, "Нужен видеофайл (mp4, mov, webm, mkv)")
+    storage = get_storage()
+    if storage.usage()["free"] and storage.usage()["free"] < MIN_FREE:
+        raise HTTPException(507, "На сервере меньше 2 ГБ свободного места")
+    key = storage.new_key(f"uploads/{user.id}", file.filename or "video.mp4")
+    target = storage.path(key)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(target.suffix + ".part")
+    size = 0
+    try:
+        with open(tmp, "wb") as out:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > BIG_UPLOAD_LIMIT:
+                    raise HTTPException(400, "Файл больше 8 ГБ")
+                out.write(chunk)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    os.replace(tmp, target)
+    return {"key": key, "url": storage.url(key), "size": size, "name": file.filename or ""}
+
+
+class ClipsIn(BaseModel):
+    url: str = Field(default="", max_length=2000)
+    upload_key: str = Field(default="", max_length=300)
+    title: str = Field(default="", max_length=300)
+    count: int = Field(default=5, ge=1, le=15)
+    min_seconds: int = Field(default=15, ge=5, le=180)
+    max_seconds: int = Field(default=60, ge=10, le=180)
+    layout: str = Field(default="crop", pattern="^(crop|blur|original)$")
+    subtitles: bool = True
+    language: str = Field(default="", max_length=10)
+    instructions: str = Field(default="", max_length=1000)
+    ai_label: bool = False
+    keep_source: bool = False
+
+    @model_validator(mode="after")
+    def check(self):
+        if bool(self.url.strip()) == bool(self.upload_key.strip()):
+            raise ValueError("Укажите ссылку или загрузите файл")
+        if self.url and not self.url.strip().lower().startswith(("http://", "https://")):
+            raise ValueError("Ссылка должна начинаться с http:// или https://")
+        if self.min_seconds > self.max_seconds:
+            raise ValueError("Минимальная длина больше максимальной")
+        return self
+
+
+@router.post("/clips")
+async def create_clips(data: ClipsIn, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    if await stopped(session):
+        raise HTTPException(409, "Включён «Стоп всё» — новые задачи не запускаются")
+    if not await get_key(session, "openai"):
+        raise HTTPException(400, "Для распознавания речи нужен ключ OpenAI — добавьте его в админке, раздел «Ключи»")
+    options = data.model_dump()
+    if data.upload_key:
+        if not data.upload_key.startswith(f"uploads/{user.id}/"):
+            raise HTTPException(400, "Файл не найден")
+        try:
+            path = get_storage().path(data.upload_key)
+        except ValueError as exc:
+            raise HTTPException(400, "Файл не найден") from exc
+        if not path.is_file():
+            raise HTTPException(400, "Файл не найден — загрузите его снова")
+    job = Job(user_id=user.id, kind="clips", title=data.title.strip(), options=options, state={}, result={},
+              stage="В очереди")
+    session.add(job)
+    await session.commit()
+    return job_view(job, [])
+
+
+@router.get("/jobs")
+async def list_jobs(user: User = Depends(current_user), session: AsyncSession = Depends(get_session),
+                    kind: str | None = None, page: int = Query(1, ge=1), per_page: int = Query(20, ge=1, le=100)):
+    query = select(Job).where(Job.user_id == user.id)
+    if kind:
+        query = query.where(Job.kind == kind)
+    total = await session.scalar(select(func.count()).select_from(query.subquery()))
+    rows = (await session.scalars(query.order_by(Job.created_at.desc()).offset((page - 1) * per_page)
+                                  .limit(per_page))).all()
+    clips = await _clips(session, [j.id for j in rows])
+    return {"items": [job_view(j, clips.get(j.id, [])) for j in rows], "total": total, "page": page}
+
+
+async def _own(session: AsyncSession, user: User, job_id: str) -> Job:
+    j = await session.get(Job, job_id)
+    if j is None or j.user_id != user.id:
+        raise HTTPException(404, "Не найдено")
+    return j
+
+
+@router.get("/jobs/{job_id}")
+async def get_job(job_id: str, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    j = await _own(session, user, job_id)
+    return job_view(j, (await _clips(session, [j.id])).get(j.id, []))
+
+
+@router.post("/jobs/{job_id}/cancel")
+async def cancel_job(job_id: str, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    j = await _own(session, user, job_id)
+    if j.status not in ("queued", "running"):
+        raise HTTPException(409, "Задача уже завершена")
+    j.cancel_requested = True
+    if j.status == "queued":
+        j.status, j.finished_at, j.error = "canceled", now(), "Отменено"
+        jobs.cleanup(j)
+    await session.commit()
+    return job_view(j)
+
+
+@router.post("/jobs/{job_id}/retry")
+async def retry_job(job_id: str, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    """Повтор с того же шага: уже оплаченные распознавание и выбор моментов не повторяются."""
+    j = await _own(session, user, job_id)
+    if j.status != "failed":
+        raise HTTPException(409, "Повторить можно только задачу с ошибкой")
+    if await stopped(session):
+        raise HTTPException(409, "Включён «Стоп всё» — новые задачи не запускаются")
+    j.status, j.error, j.attempts, j.finished_at, j.next_run_at, j.cancel_requested = (
+        "queued", "", 0, None, None, False)
+    j.stage = "В очереди"
+    await session.commit()
+    return job_view(j)
+
+
+@router.delete("/jobs/{job_id}")
+async def delete_job(job_id: str, user: User = Depends(current_user), session: AsyncSession = Depends(get_session),
+                     with_videos: bool = False):
+    j = await _own(session, user, job_id)
+    if j.status == "running":
+        raise HTTPException(409, "Задача выполняется — сначала отмените её")
+    await jobs.delete_job(session, j, with_videos)
+    return {"ok": True}

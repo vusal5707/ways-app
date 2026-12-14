@@ -438,6 +438,8 @@ async def auto_create(session: AsyncSession, gen: Generation) -> Publication | N
     """Готовый ролик сразу на одобрение, если это включено в настройках."""
     if gen.category != "video":
         return None
+    if gen.job_id and not gen.endpoint_id.startswith("ways/"):
+        return None  # сцена, из которой задача собирает ролик (видео из ссылки, UGC), — не готовый ролик
     exists = await session.scalar(select(Publication.id).where(Publication.generation_id == gen.id).limit(1))
     if exists:
         return None
