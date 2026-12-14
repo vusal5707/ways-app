@@ -54,8 +54,8 @@ class Context:
 
 
 def _handlers() -> dict:
-    from . import clips
-    return {"clips": clips.run}
+    from . import clips, link_video, ugc
+    return {"clips": clips.run, "link_video": link_video.run, "ugc": ugc.run}
 
 
 async def reset_interrupted() -> None:

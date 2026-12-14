@@ -10,6 +10,9 @@ import Home from "./pages/Home";
 import Create from "./pages/Create";
 import Library from "./pages/Library";
 import Clips from "./pages/Clips";
+import LinkVideo from "./pages/LinkVideo";
+import Ugc from "./pages/Ugc";
+import Tools from "./pages/Tools";
 import Settings from "./pages/Settings";
 import Publications from "./pages/Publications";
 import Admin from "./pages/Admin";
@@ -55,6 +58,9 @@ export default function App() {
           <Route index element={<Home me={me.data} />} />
           <Route path="create" element={<Create me={me.data} />} />
           <Route path="clips" element={<Clips />} />
+          <Route path="link-video" element={<LinkVideo />} />
+          <Route path="ugc" element={<Ugc />} />
+          <Route path="tools" element={<Tools />} />
           <Route path="library" element={<Library />} />
           <Route path="publications" element={<Publications />} />
           <Route path="settings" element={<Settings me={me.data} />} />

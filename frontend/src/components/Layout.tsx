@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { motion } from "motion/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Film, Home, LogOut, Moon, OctagonX, Play, Plus, Scissors, Send, Settings, Shield, Sparkles, Sun, type LucideIcon } from "lucide-react";
+import { Film, Home, Link2, LogOut, Moon, OctagonX, Play, Plus, Scissors, Send, Settings, Shield, Sparkles, Sun, UserRound, Wand2, type LucideIcon } from "lucide-react";
 import clsx from "clsx";
 import { toast } from "sonner";
 import { api, usd, type BudgetSummary, type Me, type StopState } from "../lib/api";
@@ -48,6 +48,8 @@ type NavItem = { to: string; label: string; icon: LucideIcon; end?: boolean };
 const NAV: NavItem[] = [
   { to: "/", label: "Главная", icon: Home, end: true },
   { to: "/create", label: "Создать", icon: Sparkles },
+  { to: "/link-video", label: "Из ссылки", icon: Link2 },
+  { to: "/ugc", label: "UGC", icon: UserRound },
   { to: "/clips", label: "Нарезка", icon: Scissors },
   { to: "/library", label: "Библиотека", icon: Film },
   { to: "/publications", label: "Публикации", icon: Send },
@@ -108,6 +110,9 @@ function BudgetPill({ b }: { b: BudgetSummary }) {
   );
 }
 
+const TOOL_PATHS = new Set(["/link-video", "/ugc", "/clips"]);
+const TOOLS_ITEM: NavItem = { to: "/tools", label: "Студия", icon: Wand2 };
+
 export default function Layout({ me }: { me: Me }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -115,8 +120,9 @@ export default function Layout({ me }: { me: Me }) {
   const dash = useDashboard();
   const owner = me.role === "owner";
   const nav = owner ? [...NAV, ADMIN] : NAV;
-  // на телефоне «Создать» — круглая кнопка по центру нижнего меню
-  const mobile = nav.filter((n) => n.to !== "/create");
+  // на телефоне «Создать» — круглая кнопка по центру нижнего меню, а инструменты собраны в один пункт
+  const mobile = nav.filter((n) => n.to !== "/create" && !TOOL_PATHS.has(n.to));
+  mobile.splice(1, 0, TOOLS_ITEM);
   const mid = Math.ceil(mobile.length / 2);
 
   const theme = useMutation({
