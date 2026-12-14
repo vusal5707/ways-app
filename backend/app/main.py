@@ -69,5 +69,6 @@ async def spa(path: str):
         return FileResponse(file)
     index = dist / "index.html"
     if index.is_file():
-        return FileResponse(index)
+        # index.html не кэшируем: после обновления браузер сразу берёт новые файлы фронтенда
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
     return JSONResponse({"detail": "Фронтенд не собран"}, status_code=404)
