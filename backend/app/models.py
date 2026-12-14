@@ -145,3 +145,41 @@ class Job(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+class Publication(Base):
+    """Публикация ролика в соцсети через Upload-Post.
+
+    new (ждёт ролик и подпись) → awaiting (на одобрении в Telegram или на сайте) → scheduled (одобрено, ждёт время)
+    → publishing (отправлено в Upload-Post) → published | partial | failed.
+    Ещё: rejected (отклонено), canceled (отменено), replaced (ролик переделан, вместо неё новая публикация).
+    """
+    __tablename__ = "publications"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    generation_id: Mapped[str] = mapped_column(ForeignKey("generations.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="new", index=True)
+    profile: Mapped[str] = mapped_column(String(200), default="")  # профиль в Upload-Post
+    platforms: Mapped[list] = mapped_column(JSON, default=list)
+    title: Mapped[str] = mapped_column(String(300), default="")
+    caption: Mapped[str] = mapped_column(Text, default="")
+    hashtags: Mapped[list] = mapped_column(JSON, default=list)
+    # свои тексты для отдельных площадок: {"tiktok": "...", "youtube": "..."}
+    overrides: Mapped[dict] = mapped_column(JSON, default=dict)
+    # приватность TikTok/YouTube, тип ролика Instagram и т.п.
+    options: Mapped[dict] = mapped_column(JSON, default=dict)
+    ai_label: Mapped[bool] = mapped_column(Boolean, default=True)
+    approval: Mapped[bool] = mapped_column(Boolean, default=True)
+    # когда публиковать после одобрения: now | slot | время в scheduled_at
+    when: Mapped[str] = mapped_column(String(20), default="now")
+    scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    request_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    results: Mapped[list] = mapped_column(JSON, default=list)
+    error: Mapped[str] = mapped_column(Text, default="")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    tg_chat_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    tg_message_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    replaced_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    source: Mapped[str] = mapped_column(String(20), default="manual")  # manual | auto | redo
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

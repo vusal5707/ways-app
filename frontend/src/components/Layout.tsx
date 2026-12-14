@@ -1,13 +1,13 @@
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { motion } from "motion/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Film, Home, LogOut, Moon, OctagonX, Play, Plus, Scissors, Settings, Shield, Sparkles, Sun, type LucideIcon } from "lucide-react";
+import { Film, Home, LogOut, Moon, OctagonX, Play, Plus, Scissors, Send, Settings, Shield, Sparkles, Sun, type LucideIcon } from "lucide-react";
 import clsx from "clsx";
 import { toast } from "sonner";
 import { api, usd, type BudgetSummary, type Me, type StopState } from "../lib/api";
 import { Logo } from "./ui";
 
-type Dash = { budget: BudgetSummary; stop: StopState };
+type Dash = { budget: BudgetSummary; stop: StopState; publications?: { awaiting: number } };
 
 export function useDashboard() {
   return useQuery({ queryKey: ["dashboard"], queryFn: () => api<Dash & Record<string, unknown>>("/api/dashboard"),
@@ -50,9 +50,22 @@ const NAV: NavItem[] = [
   { to: "/create", label: "Создать", icon: Sparkles },
   { to: "/clips", label: "Нарезка", icon: Scissors },
   { to: "/library", label: "Библиотека", icon: Film },
+  { to: "/publications", label: "Публикации", icon: Send },
   { to: "/settings", label: "Настройки", icon: Settings },
 ];
 const ADMIN: NavItem = { to: "/admin", label: "Админка", icon: Shield };
+
+/** Сколько роликов ждут решения — кружок на пункте «Публикации» */
+function Badge({ to }: { to: string }) {
+  const dash = useDashboard();
+  const n = to === "/publications" ? dash.data?.publications?.awaiting ?? 0 : 0;
+  if (!n) return null;
+  return (
+    <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }}
+                 className="absolute -right-2 -top-1.5 min-w-4 rounded-full bg-accent px-1 text-center text-[10px] font-medium leading-4 text-white"
+                 style={{ boxShadow: "0 0 10px rgba(139,92,246,.8)" }}>{n}</motion.span>
+  );
+}
 
 function SideLink({ item }: { item: NavItem }) {
   const { to, label, icon: Icon, end } = item;
@@ -67,7 +80,10 @@ function SideLink({ item }: { item: NavItem }) {
                          style={{ boxShadow: "0 0 24px -10px rgba(139,92,246,.9)" }}
                          transition={{ type: "spring", stiffness: 500, damping: 38 }} />
           )}
-          <Icon size={18} className={clsx("relative shrink-0 transition-transform group-hover:scale-110", isActive && "text-accent-strong")} />
+          <span className="relative shrink-0">
+            <Icon size={18} className={clsx("transition-transform group-hover:scale-110", isActive && "text-accent-strong")} />
+            <Badge to={to} />
+          </span>
           <span className="relative hidden xl:inline">{label}</span>
         </>
       )}
@@ -207,7 +223,10 @@ function BottomLink({ item }: { item: NavItem }) {
         <>
           {isActive && <motion.span layoutId="bottom-active" className="absolute top-0 h-0.5 w-8 rounded-full bg-accent"
                                     style={{ boxShadow: "0 0 12px rgba(139,92,246,.9)" }} />}
-          <Icon size={20} className={clsx("transition", isActive ? "text-accent-strong" : "text-muted")} />
+          <span className="relative">
+            <Icon size={20} className={clsx("transition", isActive ? "text-accent-strong" : "text-muted")} />
+            <Badge to={to} />
+          </span>
           <span className={isActive ? "text-main" : "text-muted"}>{label}</span>
         </>
       )}

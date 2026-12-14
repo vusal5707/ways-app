@@ -116,8 +116,22 @@ async def tick() -> bool:
                 job.status, job.finished_at, job.progress, job.error = "completed", now(), 100, ""
                 job.stage = "Готово"
                 cleanup(job)
+                await _auto_publish(session, job)
         await session.commit()
         return True
+
+
+async def _auto_publish(session: AsyncSession, job: Job) -> None:
+    """Готовые ролики задачи — на одобрение в Telegram, если это включено в настройках публикации."""
+    from . import publishing
+    gens = (await session.scalars(select(Generation).where(Generation.job_id == job.id,
+                                                           Generation.endpoint_id.startswith("ways/"),
+                                                           Generation.status == "completed"))).all()
+    for g in gens:
+        try:
+            await publishing.auto_create(session, g)
+        except Exception:  # noqa: BLE001
+            log.exception("Автопубликация ролика %s", g.id)
 
 
 async def delete_job(session: AsyncSession, job: Job, with_videos: bool) -> None:

@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .. import budget, llm
 from ..db import get_session
 from ..deps import current_user
-from ..models import CatalogModel, Generation, Preset, User, now
+from ..models import CatalogModel, Generation, Preset, Publication, User, now
 from ..storage import get_storage
 from ..store import get_key, stopped
 
@@ -198,6 +198,10 @@ async def delete_generation(gen_id: str, user: User = Depends(current_user),
     g = await _own(session, user, gen_id)
     if g.status in budget.PENDING:
         raise HTTPException(409, "Генерация ещё идёт — сначала отмените её")
+    busy = await session.scalar(select(func.count()).select_from(Publication).where(
+        Publication.generation_id == g.id, Publication.status.in_(("scheduled", "publishing"))))
+    if busy:
+        raise HTTPException(409, "Ролик стоит в расписании публикаций — сначала снимите его")
     storage = get_storage()
     for f in g.files or []:
         storage.delete(f["key"])

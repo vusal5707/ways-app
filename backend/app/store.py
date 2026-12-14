@@ -18,6 +18,8 @@ SERVICES = {
     # для скачивания видео по ссылке (нарезка): YouTube часто не отдаёт видео серверам без них
     "youtube_cookies": "Cookies YouTube (cookies.txt)",
     "download_proxy": "Прокси для скачивания видео",
+    "uploadpost": "Upload-Post (публикация)",
+    "telegram": "Telegram-бот",
 }
 
 # Эти «ключи» не проверяются запросом — только сохраняются (проверка будет при скачивании).
@@ -27,6 +29,7 @@ PLAIN_SECRETS = {"youtube_cookies", "download_proxy"}
 LLM_TASKS = {
     "prompt": "Помощник промптов",
     "clips": "Нарезка: выбор лучших моментов",
+    "caption": "Подписи к роликам",
 }
 
 DEFAULTS: dict[str, dict] = {
