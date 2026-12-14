@@ -69,6 +69,16 @@ def read_log() -> str:
         return ""
 
 
+def _changes(value) -> list[dict]:
+    """Что нового между установленной и последней версией — как прислал updater, только проверенные поля."""
+    out = []
+    for item in value if isinstance(value, list) else []:
+        if isinstance(item, dict) and _sha(item.get("sha")):
+            out.append(dict(sha=item["sha"], message=_text(item.get("message"), 200),
+                            date=_text(item.get("date"), 40) or None, author=_text(item.get("author"), 60)))
+    return out[:30]
+
+
 def view() -> dict:
     alive = _read("alive.json")
     at_ts = alive.get("at_ts")
@@ -87,7 +97,10 @@ def view() -> dict:
                     started_at=_text(st.get("started_at"), 40) or None, updated_at=_text(st.get("updated_at"), 40) or None),
         available=dict(ok=av.get("ok") is True, checked_at=_text(av.get("checked_at"), 40) or None,
                        current=current, latest=latest, message=_text(av.get("message"), 300),
-                       date=_text(av.get("date"), 40) or None, error=_text(av.get("error"))),
+                       date=_text(av.get("date"), 40) or None, error=_text(av.get("error")),
+                       ahead=av.get("ahead") if isinstance(av.get("ahead"), int) else None,
+                       changes=_changes(av.get("changes"))),
+        current_known=bool(current),
         update_available=bool(latest and latest != current),
         pending=pending["action"] if pending else None,
         busy=state == "running" or bool(pending),

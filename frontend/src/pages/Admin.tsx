@@ -386,50 +386,148 @@ function Catalog() {
 }
 
 // ------------------------------------------------------------------ обновление
-type UpdateView = {
+type Change = { sha: string; message: string; date: string | null; author: string };
+export type UpdateView = {
   online: boolean; configured: boolean; token: boolean; repo: string; branch: string; busy: boolean; pending: string | null;
-  update_available: boolean; log: string;
+  update_available: boolean; current_known: boolean; log: string;
   status: { state: string; step_label: string; message: string; started_at: string | null; updated_at: string | null };
-  available: { ok: boolean; checked_at: string | null; current: string | null; latest: string | null; message: string; date: string | null; error: string };
+  available: { ok: boolean; checked_at: string | null; current: string | null; latest: string | null; message: string; date: string | null;
+               error: string; ahead: number | null; changes: Change[] };
 };
+
+const short = (sha: string | null) => (sha ? sha.slice(0, 7) : "—");
+const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
+const plural = (n: number, one: string, few: string, many: string) =>
+  n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many;
+const changesText = (n: number) => `${n} ${plural(n, "изменение", "изменения", "изменений")}`;
+
+/** Итог проверки одной фразой — для всплывающего уведомления */
+function announceCheck(v: UpdateView) {
+  if (!v.available.ok) return toast.error("Проверить не удалось", { description: v.available.error || undefined });
+  if (!v.update_available) return toast.success("У вас последняя версия", { description: `Проверено ${when(v.available.checked_at)}` });
+  const n = v.available.ahead && v.available.ahead > 0 ? v.available.ahead : v.available.changes.length;
+  return toast("Доступна новая версия", {
+    description: v.current_known ? `${changesText(n)} — нажмите «Обновить»` : "Нажмите «Обновить», чтобы установить",
+    icon: <Download size={16} className="text-accent-strong" />,
+  });
+}
 
 function Update() {
   const qc = useQueryClient();
+  // ждём ответа модуля после нажатия «Проверить» / «Обновить»: запоминаем, что было до нажатия
+  const [waiting, setWaiting] = useState<{ action: "check" | "update"; checkedAt: string | null; since: number } | null>(null);
   const data = useQuery({
     queryKey: ["update"], queryFn: () => api<UpdateView>("/api/admin/update"),
-    refetchInterval: (s) => (s.state.data?.busy ? 2000 : 15000),
+    refetchInterval: (s) => (s.state.data?.busy || waiting ? 2000 : 15000),
   });
   const act = useMutation({
     mutationFn: (action: "check" | "update") => api<UpdateView>("/api/admin/update", { method: "POST", json: { action } }),
-    onSuccess: (r) => qc.setQueryData(["update"], r), onError: err,
+    onMutate: (action) => setWaiting({ action, checkedAt: data.data?.available.checked_at ?? null, since: Date.now() }),
+    onSuccess: (r) => qc.setQueryData(["update"], r),
+    onError: (e) => { setWaiting(null); err(e); },
   });
   const v = data.data;
+
+  useEffect(() => {
+    if (!waiting || !v || act.isPending) return;
+    if (waiting.action === "check") {
+      if (!v.pending && v.available.checked_at && v.available.checked_at !== waiting.checkedAt) {
+        setWaiting(null); announceCheck(v);
+      } else if (Date.now() - waiting.since > 60_000) {
+        setWaiting(null); toast.error("Модуль обновления не ответил за минуту", { description: "Проверьте, что контейнер updater запущен" });
+      }
+    } else if (!v.busy) {
+      setWaiting(null);
+      if (v.status.state === "ok") toast.success("Обновление установлено", { description: v.status.message || undefined });
+      else if (v.status.state === "failed") toast.error("Обновление не удалось", { description: v.status.message || undefined });
+    }
+  }, [v, waiting, act.isPending]);
+
   if (!v) return <Loading />;
-  const short = (sha: string | null) => (sha ? sha.slice(0, 7) : "—");
+  const checking = waiting?.action === "check" || v.pending === "check";
+  const updating = v.busy && !checking;
+  const av = v.available;
+  const n = av.ahead && av.ahead > 0 ? av.ahead : av.changes.length;
+  const doUpdate = () => confirm("Обновить сервер до последней версии? Сайт перезапустится на минуту-две.") && act.mutate("update");
+
   return (
     <div className="space-y-4">
+      {/* итог последней проверки — крупно, чтобы было сразу видно */}
+      {!updating && av.checked_at && (
+        av.ok && v.update_available ? (
+          <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}
+                      className="card space-y-3 border-accent/40 p-4" style={{ boxShadow: "0 0 32px -14px rgba(139,92,246,.9)" }}>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="grid h-9 w-9 place-items-center rounded-xl bg-accent/15 text-accent-strong"><Download size={18} /></span>
+              <div className="min-w-0 flex-1">
+                <div className="font-semibold">Доступна новая версия</div>
+                <div className="text-sm text-muted">
+                  {v.current_known ? `${changesText(n)} с вашей версии` : "Какая версия стоит сейчас — неизвестно (сервер ставили вручную). После первого обновления проверка станет точной."}
+                  {av.date && ` · опубликована ${when(av.date)}`}
+                </div>
+              </div>
+              <button className="btn btn-primary" disabled={!v.online || v.busy} onClick={doUpdate}>
+                <Download size={14} /> Обновить
+              </button>
+            </div>
+            {av.changes.length > 0 && (
+              <div>
+                <div className="label mb-1">{v.current_known ? "Что нового" : "Последние изменения на GitHub"}</div>
+                <ul className="space-y-1.5 text-sm">
+                  {av.changes.map((c) => (
+                    <li key={c.sha} className="flex gap-2">
+                      <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
+                      <span className="min-w-0 flex-1">{c.message || "без описания"}</span>
+                      <span className="shrink-0 text-xs text-muted">{when(c.date)}</span>
+                    </li>
+                  ))}
+                </ul>
+                {n > av.changes.length && <div className="mt-1 text-xs text-muted">и ещё {n - av.changes.length}</div>}
+              </div>
+            )}
+          </motion.div>
+        ) : av.ok ? (
+          <div className="card flex items-center gap-3 border-emerald-500/30 p-4">
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-emerald-500/15 text-emerald-500"><CheckCircle2 size={18} /></span>
+            <div>
+              <div className="font-semibold">У вас последняя версия</div>
+              <div className="text-sm text-muted">Проверено {when(av.checked_at)} · <code>{short(av.current)}</code></div>
+            </div>
+          </div>
+        ) : (
+          <div className="card flex items-center gap-3 border-danger/30 p-4">
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-danger/15 text-danger"><XCircle size={18} /></span>
+            <div className="min-w-0">
+              <div className="font-semibold">Проверить не удалось</div>
+              <div className="text-sm text-muted">{av.error}</div>
+            </div>
+          </div>
+        )
+      )}
+
       <div className="card reveal space-y-3 p-4">
         <div className="flex flex-wrap items-center gap-2">
           <StatusDot ok={v.online} />
           <div className="font-medium">{v.online ? "Модуль обновления работает" : "Модуль обновления не запущен"}</div>
           <div className="flex-1" />
-          <button className="btn btn-ghost" disabled={!v.online || v.busy} onClick={() => act.mutate("check")}>
-            <RefreshCw size={14} /> Проверить
+          <button className="btn btn-ghost" disabled={!v.online || v.busy || !!waiting} onClick={() => act.mutate("check")}>
+            {checking ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />} {checking ? "Проверяем…" : "Проверить"}
           </button>
-          <button className="btn btn-primary" disabled={!v.online || v.busy || !v.update_available}
-                  onClick={() => confirm("Обновить сервер до последней версии? Сайт перезапустится на минуту-две.") && act.mutate("update")}>
-            {v.busy ? <Loader2 size={14} className="animate-spin" /> : null} Обновить
-          </button>
+          {!v.update_available && (
+            <button className="btn btn-primary" disabled title="Обновлять нечего">Обновить</button>
+          )}
+          {v.update_available && updating && (
+            <button className="btn btn-primary" disabled><Loader2 size={14} className="animate-spin" /> Обновляем…</button>
+          )}
         </div>
         <div className="grid gap-2 text-sm sm:grid-cols-3">
-          <div><span className="label">Сейчас</span><code>{short(v.available.current)}</code></div>
-          <div><span className="label">На GitHub</span><code>{short(v.available.latest)}</code> {v.available.message && <span className="text-muted">— {v.available.message}</span>}</div>
+          <div><span className="label">Сейчас</span><code>{v.current_known ? short(av.current) : "неизвестно"}</code></div>
+          <div><span className="label">На GitHub</span><code>{short(av.latest)}</code> {av.message && <span className="text-muted">— {av.message}</span>}</div>
           <div><span className="label">Репозиторий</span>{v.repo || "не задан"} {v.branch && `(${v.branch})`}</div>
         </div>
-        {v.available.error && <div className="flex items-center gap-2 text-sm text-danger"><XCircle size={14} /> {v.available.error}</div>}
-        {!v.update_available && v.available.ok && <div className="text-sm text-emerald-500">Установлена последняя версия</div>}
-        {v.busy && <Progress />}
-        {v.status.message && (
+        {!av.checked_at && v.online && <div className="text-sm text-muted">Ещё не проверяли — нажмите «Проверить».</div>}
+        {(v.busy || checking) && <Progress />}
+        {v.status.message && !checking && (
           <div className={clsx("rounded-lg p-3 text-sm", v.status.state === "failed" ? "bg-danger/10 text-danger" : "bg-surface-2")}>
             {v.status.step_label && <b>{v.status.step_label}: </b>}{v.status.message}
           </div>
@@ -437,7 +535,7 @@ function Update() {
         {!v.online && <p className="text-xs text-muted">Запустите контейнер updater на сервере (docker compose up -d updater) и проверьте UPDATE_REPO и UPDATE_GITHUB_TOKEN в .env.</p>}
       </div>
       {v.log && (
-        <details className="card p-4" open={v.busy}>
+        <details className="card p-4" open={updating}>
           <summary className="cursor-pointer text-sm">Журнал последнего обновления</summary>
           <pre className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap text-xs text-muted">{v.log}</pre>
         </details>
@@ -493,6 +591,7 @@ function Social() {
 }
 
 export default function Admin() {
+  const upd = useQuery({ queryKey: ["update"], queryFn: () => api<UpdateView>("/api/admin/update"), refetchInterval: 60_000 });
   return (
     <div className="mx-auto max-w-5xl space-y-5">
       <PageHeader title="Админка" subtitle="Ключи, модели, бюджет и состояние сервера" />
@@ -507,6 +606,9 @@ export default function Admin() {
                                           transition={{ type: "spring", stiffness: 500, damping: 38 }} />}
                 <t.icon size={14} className={clsx("relative", isActive && "text-accent-strong")} />
                 <span className="relative">{t.label}</span>
+                {t.to === "update" && upd.data?.update_available && (
+                  <span className="dot relative bg-accent" title="Доступна новая версия" style={{ boxShadow: "0 0 8px rgba(139,92,246,.9)" }} />
+                )}
               </>
             )}
           </NavLink>

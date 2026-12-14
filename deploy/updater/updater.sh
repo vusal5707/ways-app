@@ -73,11 +73,36 @@ fetch_latest() {
     if [ "${#LATEST}" -ne 40 ]; then CHECK_ERR="Не удалось прочитать последний коммит"; return 1; fi
 }
 
+# Что нового: коммиты между установленной и последней версией (без слияний), новые — первыми.
+# Если установленная версия неизвестна (код ставили вручную) — просто последние коммиты ветки.
+# → CHANGES (json-массив, до 30), AHEAD (сколько изменений без слияний впереди, -1 — неизвестно)
+fetch_changes() { # текущий последний
+    CHANGES='[]'; AHEAD=0
+    [ "$1" = "$2" ] && return 0
+    pick='[.[] | select((.parents | length) < 2) | {sha: .sha, message: ((.commit.message // "") | split("\n")[0] | .[0:200]),
+           date: (.commit.committer.date // ""), author: ((.commit.author.name // "") | .[0:60])}] | .[0:30]'
+    if [ -n "$1" ] && body="$(gh "compare/$1...$2" 2>/dev/null)"; then
+        AHEAD="$(printf '%s' "$body" | jq -r '[.commits // [] | .[] | select((.parents | length) < 2)] | length' 2>/dev/null | tr -dc 0-9)"
+        CHANGES="$(printf '%s' "$body" | jq -c "(.commits // []) | reverse | $pick" 2>/dev/null)" || CHANGES='[]'
+    else
+        AHEAD=-1
+        if body="$(gh "commits?sha=$BRANCH&per_page=15" 2>/dev/null)"; then
+            CHANGES="$(printf '%s' "$body" | jq -c "$pick" 2>/dev/null)" || CHANGES='[]'
+        fi
+    fi
+    [ -n "$CHANGES" ] || CHANGES='[]'
+    [ -n "$AHEAD" ] || AHEAD=0
+}
+
 check() {
     cur="$(current_commit)"
     if fetch_latest; then
-        put available.json "$(printf '{"ok":true,"checked_at":"%s","current":"%s","latest":"%s","message":"%s","date":"%s","branch":"%s","repo":"%s"}' \
-            "$(now)" "$cur" "$LATEST" "$(clean "$LATEST_MSG")" "$LATEST_DATE" "$(clean "$BRANCH")" "$(clean "$REPO")")"
+        fetch_changes "$cur" "$LATEST"
+        put available.json "$(jq -cn --arg at "$(now)" --arg cur "$cur" --arg latest "$LATEST" --arg msg "$(clean "$LATEST_MSG")" \
+            --arg date "$LATEST_DATE" --arg branch "$(clean "$BRANCH")" --arg repo "$(clean "$REPO")" \
+            --argjson changes "$CHANGES" --argjson ahead "$AHEAD" \
+            '{ok: true, checked_at: $at, current: $cur, latest: $latest, message: $msg, date: $date,
+              branch: $branch, repo: $repo, ahead: $ahead, changes: $changes}')"
     else
         put available.json "$(printf '{"ok":false,"checked_at":"%s","current":"%s","error":"%s","branch":"%s","repo":"%s"}' \
             "$(now)" "$cur" "$(clean "$CHECK_ERR")" "$(clean "$BRANCH")" "$(clean "$REPO")")"
