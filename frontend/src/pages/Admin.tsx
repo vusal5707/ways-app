@@ -396,7 +396,7 @@ export default function Admin() {
       <h1 className="text-xl font-semibold">Админка</h1>
       <div className="flex gap-1 overflow-x-auto border-b border-line">
         {TABS.map((t) => (
-          <NavLink key={t.to} to={t.to}
+          <NavLink key={t.to} to={`/admin/${t.to}`}
                    className={({ isActive }) => clsx("whitespace-nowrap border-b-2 px-3 py-2 text-sm",
                      isActive ? "border-accent text-main" : "border-transparent text-muted hover:text-main")}>
             {t.label}
@@ -404,7 +404,7 @@ export default function Admin() {
         ))}
       </div>
       <Routes>
-        <Route index element={<Navigate to="system" replace />} />
+        <Route index element={<Navigate to="/admin/system" replace />} />
         <Route path="system" element={<System />} />
         <Route path="keys" element={<Keys />} />
         <Route path="ai" element={<Ai />} />
