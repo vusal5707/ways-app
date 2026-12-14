@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import { toast } from "sonner";
 import { api, type Me } from "../lib/api";
+import PublishSettingsCard from "../components/PublishSettings";
 
 export default function Settings({ me }: { me: Me }) {
   const qc = useQueryClient();
@@ -58,6 +59,7 @@ export default function Settings({ me }: { me: Me }) {
           </p>
         </div>
       </div>
+      <PublishSettingsCard />
       <div className="card space-y-3 p-5">
         <div className="font-medium">Смена пароля</div>
         <input className="input" type="password" placeholder="Текущий пароль" value={current} onChange={(e) => setCurrent(e.target.value)} />

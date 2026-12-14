@@ -1,11 +1,11 @@
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Film, Home, LogOut, Moon, OctagonX, Play, Plus, Settings, Shield, Sparkles, Sun } from "lucide-react";
+import { Film, Home, LogOut, Moon, OctagonX, Play, Plus, Send, Settings, Shield, Sparkles, Sun } from "lucide-react";
 import clsx from "clsx";
 import { toast } from "sonner";
 import { api, usd, type BudgetSummary, type Me, type StopState } from "../lib/api";
 
-type Dash = { budget: BudgetSummary; stop: StopState };
+type Dash = { budget: BudgetSummary; stop: StopState; publications?: { awaiting: number } };
 
 export function useDashboard() {
   return useQuery({ queryKey: ["dashboard"], queryFn: () => api<Dash & Record<string, unknown>>("/api/dashboard"),
@@ -41,10 +41,16 @@ export function StopButton({ stop }: { stop?: StopState }) {
   );
 }
 
+function Badge({ show }: { show: number }) {
+  if (!show) return null;
+  return <span className="absolute -right-2 -top-1.5 min-w-4 rounded-full bg-accent px-1 text-center text-[10px] leading-4 text-white">{show}</span>;
+}
+
 const NAV = [
   { to: "/", label: "Главная", icon: Home, end: true },
   { to: "/create", label: "Создать", icon: Sparkles },
   { to: "/library", label: "Библиотека", icon: Film },
+  { to: "/publications", label: "Публикации", icon: Send },
   { to: "/settings", label: "Настройки", icon: Settings },
 ];
 
@@ -66,6 +72,7 @@ export default function Layout({ me }: { me: Me }) {
   }
 
   const b = dash.data?.budget;
+  const waiting = dash.data?.publications?.awaiting ?? 0;
   const stopped = dash.data?.stop?.stop_all;
 
   return (
@@ -77,7 +84,7 @@ export default function Layout({ me }: { me: Me }) {
           <NavLink key={to} to={to} end={end} title={label}
                    className={({ isActive }) => clsx("grid h-10 w-10 place-items-center rounded-xl transition",
                      isActive ? "bg-accent/15 text-accent-strong" : "text-muted hover:bg-surface-2 hover:text-main")}>
-            <Icon size={20} />
+            <span className="relative"><Icon size={20} /><Badge show={to === "/publications" ? waiting : 0} /></span>
           </NavLink>
         ))}
         <div className="flex-1" />
@@ -118,7 +125,7 @@ export default function Layout({ me }: { me: Me }) {
           <NavLink key={to} to={to} end={end}
                    className={({ isActive }) => clsx("flex flex-1 flex-col items-center gap-1 py-2 text-[11px]",
                      isActive ? "text-accent-strong" : "text-muted")}>
-            <Icon size={20} />
+            <span className="relative"><Icon size={20} /><Badge show={to === "/publications" ? waiting : 0} /></span>
             {label}
           </NavLink>
         ))}

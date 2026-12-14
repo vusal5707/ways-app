@@ -8,6 +8,7 @@ import Home from "./pages/Home";
 import Create from "./pages/Create";
 import Library from "./pages/Library";
 import Settings from "./pages/Settings";
+import Publications from "./pages/Publications";
 import Admin from "./pages/Admin";
 
 export function useMe() {
@@ -39,6 +40,7 @@ export default function App() {
         <Route index element={<Home me={me.data} />} />
         <Route path="create" element={<Create me={me.data} />} />
         <Route path="library" element={<Library />} />
+        <Route path="publications" element={<Publications />} />
         <Route path="settings" element={<Settings me={me.data} />} />
         {owner && <Route path="admin/*" element={<Admin />} />}
         <Route path="*" element={<Navigate to="/" replace />} />

@@ -8,11 +8,11 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, or_, select
 
-from . import catalog, db, higgsfield
+from . import bot, catalog, db, higgsfield, publishing
 from .config import settings
-from .models import CatalogModel, Generation, SpendEntry, now
+from .models import CatalogModel, Generation, SpendEntry, User, now
 from .storage import get_storage
-from .store import get_key, put_setting, stopped
+from .store import get_key, get_setting, put_setting, stopped
 
 log = logging.getLogger("ways.worker")
 
@@ -110,23 +110,67 @@ async def poll_one(session, g: Generation, key: str) -> None:
     g.next_poll_at = now() + _poll_delay(g)
 
 
+async def generations(session) -> list[Generation]:
+    """Отправка и проверка генераций. Возвращает те, что только что завершились."""
+    key = await get_key(session, "higgsfield")
+    if not key:
+        return []
+    halted = await stopped(session)
+    due = or_(Generation.next_poll_at.is_(None), Generation.next_poll_at <= now())
+    states = ("submitted",) if halted else ("queued", "submitted")
+    rows = (await session.scalars(select(Generation).where(Generation.status.in_(states), due)
+                                  .order_by(Generation.created_at).limit(20).with_for_update(skip_locked=True))).all()
+    finished = []
+    for g in rows:
+        if g.status == "queued":
+            await submit_one(session, g, key)
+        else:
+            await poll_one(session, g, key)
+        if g.status == "completed":
+            await publishing.auto_create(session, g)
+        if g.status not in ("queued", "submitted"):
+            finished.append(g)
+        await session.commit()
+    return finished
+
+
+DISK_ALERT_EVERY = timedelta(hours=6)
+
+
+async def disk_alert(session, token: str | None) -> None:
+    """Предупреждение владельцу, когда на диске сервера остаётся мало места."""
+    if not token:
+        return
+    state = await get_setting(session, "alerts_state")
+    last = state.get("disk_at")
+    if last and datetime.now(UTC) - datetime.fromisoformat(last) < DISK_ALERT_EVERY:
+        return
+    usage = get_storage().usage()
+    total, free = usage.get("total") or 0, usage.get("free") or 0
+    if not total or (free / total > 0.1 and free > 2 * 1024**3):
+        return
+    owner_user = await session.scalar(select(User).where(User.role == "owner").order_by(User.id).limit(1))
+    await bot.notify(session, token, owner_user, "system",
+                     f"💾 На сервере мало места: свободно {free / 1024**3:.1f} ГБ из {total / 1024**3:.0f} ГБ. "
+                     "Удалите лишние ролики в библиотеке или увеличьте диск.")
+    await put_setting(session, "alerts_state", state | {"disk_at": datetime.now(UTC).isoformat()})
+
+
 async def tick() -> None:
     async with db.SessionLocal() as session:
         await put_setting(session, "worker", {"at": now().isoformat()})
-        key = await get_key(session, "higgsfield")
-        if not key:
-            return
-        halted = await stopped(session)
-        due = or_(Generation.next_poll_at.is_(None), Generation.next_poll_at <= now())
-        states = ("submitted",) if halted else ("queued", "submitted")
-        rows = (await session.scalars(select(Generation).where(Generation.status.in_(states), due)
-                                      .order_by(Generation.created_at).limit(20).with_for_update(skip_locked=True))).all()
-        for g in rows:
-            if g.status == "queued":
-                await submit_one(session, g, key)
-            else:
-                await poll_one(session, g, key)
-            await session.commit()
+        finished = await generations(session)
+        events = await publishing.process(session)
+        token = await get_key(session, "telegram")
+        for g in finished:
+            if g.status in ("failed", "nsfw"):
+                user = await session.get(User, g.user_id)
+                await bot.notify(session, token, user, "gen_failed",
+                                 f"❌ Ролик не получился ({g.model_title}): {g.error[:300]}")
+        await bot.handle_events(session, token, events)
+        if token:
+            await bot.deliver_pending(session, token)
+        await disk_alert(session, token)
 
 
 async def ensure_catalog() -> None:
@@ -144,12 +188,25 @@ async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     await ensure_catalog()
     log.info("Обработчик запущен")
+    await asyncio.gather(loop(), telegram_loop())
+
+
+async def loop() -> None:
     while True:
         try:
             await tick()
         except Exception:  # noqa: BLE001
             log.exception("Ошибка обработчика")
         await asyncio.sleep(settings.worker_interval)
+
+
+async def telegram_loop() -> None:
+    while True:
+        try:
+            await bot.run()
+        except Exception:  # noqa: BLE001
+            log.exception("Ошибка Telegram-бота")
+            await asyncio.sleep(15)
 
 
 if __name__ == "__main__":

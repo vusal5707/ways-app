@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Loader2, RefreshCw, Trash2, XCircle } from "lucide-react";
 import clsx from "clsx";
 import { toast } from "sonner";
-import { api, usd, type BudgetSummary, type KeyInfo, type ModelSummary, type StopState } from "../lib/api";
+import { api, usd, type BudgetSummary, type KeyInfo, type ModelSummary, type StopState, type UpProfiles } from "../lib/api";
 import { StopButton } from "../components/Layout";
 
 const TABS = [
@@ -13,6 +13,7 @@ const TABS = [
   { to: "ai", label: "Модели ИИ" },
   { to: "budget", label: "Бюджет" },
   { to: "catalog", label: "Каталог Higgsfield" },
+  { to: "social", label: "Соцсети" },
   { to: "update", label: "Обновление" },
 ];
 
@@ -67,12 +68,54 @@ function System() {
   );
 }
 
+// ------------------------------------------------------------------ соцсети
+function Social() {
+  const data = useQuery({ queryKey: ["up-profiles"], queryFn: () => api<UpProfiles>("/api/publish/profiles") });
+  const names = useQuery({ queryKey: ["publish-settings"], queryFn: () => api<{ platforms: Record<string, string> }>("/api/publish/settings") });
+  const d = data.data;
+  const label = (k: string) => names.data?.platforms[k] ?? k;
+  return (
+    <div className="space-y-4">
+      <div className="card flex flex-wrap items-center gap-3 p-4 text-sm">
+        <StatusDot ok={d ? d.connected : null} />
+        <div className="flex-1">
+          {d?.connected ? <>Upload-Post подключён{d.plan ? `, тариф ${d.plan}` : ""}{d.limit ? `, профилей до ${d.limit}` : ""}</>
+            : d?.error || "Проверяем…"}
+        </div>
+        <button className="btn btn-ghost" onClick={() => data.refetch()} disabled={data.isFetching}>
+          <RefreshCw size={16} className={data.isFetching ? "animate-spin" : ""} /> Обновить
+        </button>
+        <a className="btn btn-ghost" href="https://app.upload-post.com/manage-users" target="_blank" rel="noreferrer">Подключить соцсети</a>
+      </div>
+      {d?.profiles.map((p) => (
+        <div key={p.username} className="card p-4">
+          <div className="mb-3 font-medium">{p.display_name || p.username} <span className="text-xs text-muted">{p.username}</span></div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {Object.entries(p.accounts).map(([k, a]) => (
+              <div key={k} className="flex items-center gap-2 rounded-xl bg-surface-2 px-3 py-2 text-sm">
+                <StatusDot ok={!a.reauth} />
+                <span className="font-medium">{label(k)}</span>
+                <span className="truncate text-muted">{a.name}</span>
+                {a.reauth && <span className="ml-auto text-xs text-danger">переподключить</span>}
+              </div>
+            ))}
+            {!Object.keys(p.accounts).length && <div className="text-sm text-muted">Соцсети не подключены</div>}
+          </div>
+        </div>
+      ))}
+      {d?.connected && !d.profiles.length && <div className="card p-6 text-center text-muted">Профилей нет — создайте его в Upload-Post</div>}
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------ ключи
 const KEY_HELP: Record<string, string> = {
   higgsfield: "Ключ из console.higgsfield.ai в виде KEY_ID:KEY_SECRET",
   anthropic: "Ключ API из platform.claude.com (sk-ant-…)",
   openai: "Ключ API из platform.openai.com (sk-…)",
   gemini: "Ключ из aistudio.google.com",
+  uploadpost: "API-ключ из app.upload-post.com → API Keys. Соцсети подключаются там же, в Manage Users",
+  telegram: "Токен бота от @BotFather (123456:ABC…). Затем в Настройках нажмите «Привязать Telegram»",
 };
 
 function Keys() {
@@ -410,6 +453,7 @@ export default function Admin() {
         <Route path="ai" element={<Ai />} />
         <Route path="budget" element={<Budget />} />
         <Route path="catalog" element={<Catalog />} />
+        <Route path="social" element={<Social />} />
         <Route path="update" element={<Update />} />
       </Routes>
     </div>

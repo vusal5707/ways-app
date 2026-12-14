@@ -10,10 +10,10 @@ from sqlalchemy import cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.types import Date
 
-from .. import budget, catalog, higgsfield, llm, updater
+from .. import budget, catalog, higgsfield, llm, telegram, updater, uploadpost
 from ..db import get_session
 from ..deps import current_user, owner
-from ..models import CatalogModel, Generation, SpendEntry, User, now
+from ..models import CatalogModel, Generation, Publication, SpendEntry, User, now
 from ..storage import get_storage
 from ..store import (
     LLM_TASKS, SERVICES, delete_key, get_key, get_setting, list_keys, put_setting, record_check, set_key,
@@ -58,6 +58,10 @@ async def check_key(service: str, _: User = Depends(owner), session: AsyncSessio
     models: list[str] = []
     if service == "higgsfield":
         ok, message = await higgsfield.check_key(key)
+    elif service == "uploadpost":
+        ok, message = await uploadpost.check_key(key)
+    elif service == "telegram":
+        ok, message = await telegram.check_key(key)
     else:
         ok, message, models = await llm.check_key(service, key)
     await record_check(session, service, ok, message)
@@ -235,7 +239,13 @@ async def home(user: User = Depends(current_user), session: AsyncSession = Depen
                                          .group_by(Generation.status))).all())
     recent = (await session.scalars(select(Generation).where(Generation.user_id == user.id)
                                     .order_by(Generation.created_at.desc()).limit(8))).all()
+    pubs = dict((await session.execute(select(Publication.status, func.count()).where(Publication.user_id == user.id)
+                                       .group_by(Publication.status))).all())
     data = {"budget": await budget.summary(session), "counts": counts,
+            "publications": {"awaiting": pubs.get("awaiting", 0) + pubs.get("new", 0),
+                             "scheduled": pubs.get("scheduled", 0) + pubs.get("publishing", 0),
+                             "published": pubs.get("published", 0) + pubs.get("partial", 0),
+                             "failed": pubs.get("failed", 0)},
             "spend_by_day": [{"date": str(d), "amount": float(a or 0)} for d, a in by_day],
             "recent": [gen_view(g) for g in recent], "stop": await get_setting(session, "system")}
     if user.role == "owner":

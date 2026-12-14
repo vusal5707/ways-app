@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select
 
 from . import db
-from .api import admin, auth, studio
+from .api import admin, auth, publish, studio
 from .config import settings
 from .models import User
 from .security import hash_password
@@ -45,6 +45,7 @@ app.include_router(auth.router)
 app.include_router(studio.router)
 app.include_router(admin.router)
 app.include_router(admin.dashboard)
+app.include_router(publish.router)
 
 
 @app.get("/api/health")
