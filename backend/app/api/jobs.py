@@ -8,13 +8,13 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import jobs
+from .. import budget, jobs, link_video, production
 from ..db import get_session
 from ..deps import current_user
-from ..models import Generation, Job, User, now
+from ..models import CatalogModel, Generation, Job, User, now
 from ..storage import get_storage
 from ..store import get_key, stopped
-from .studio import gen_view
+from .studio import gen_view, model_view
 
 router = APIRouter(prefix="/api", tags=["jobs"])
 
@@ -31,7 +31,11 @@ def job_view(j: Job, clips: list[Generation] | None = None) -> dict:
             "created_at": j.created_at.isoformat() if j.created_at else None,
             "finished_at": j.finished_at.isoformat() if j.finished_at else None}
     if clips is not None:
-        data["clips"] = [gen_view(g) for g in clips]
+        # готовые ролики задачи (ways/…) и сцены Higgsfield, из которых они собраны
+        data["clips"] = [gen_view(g) for g in clips if g.endpoint_id.startswith("ways/")]
+        scenes = [g for g in clips if not g.endpoint_id.startswith("ways/")]
+        data["scenes"] = {"total": len(scenes), "done": sum(1 for g in scenes if g.status == "completed"),
+                          "failed": sum(1 for g in scenes if g.status in ("failed", "nsfw", "canceled"))}
     return data
 
 
@@ -116,6 +120,68 @@ async def create_clips(data: ClipsIn, user: User = Depends(current_user), sessio
             raise HTTPException(400, "Файл не найден — загрузите его снова")
     job = Job(user_id=user.id, kind="clips", title=data.title.strip(), options=options, state={}, result={},
               stage="В очереди")
+    session.add(job)
+    await session.commit()
+    return job_view(job, [])
+
+
+class LinkVideoIn(BaseModel):
+    url: str = Field(default="", max_length=2000)
+    image_keys: list[str] = Field(default_factory=list, max_length=6)
+    title: str = Field(default="", max_length=300)
+    notes: str = Field(default="", max_length=3000)
+    style: str = Field(default="review", pattern="^(review|ad|news)$")
+    seconds: int = Field(default=30, ge=10, le=60)
+    language: str = Field(default="русский", max_length=40)
+    endpoint_id: str = Field(min_length=1, max_length=200)
+    voice: bool = True
+    voice_name: str = Field(default="nova", max_length=20)
+    voice_style: str = Field(default="", max_length=500)
+    subtitles: bool = True
+    instructions: str = Field(default="", max_length=1000)
+    ai_label: bool = True
+
+    @model_validator(mode="after")
+    def check(self):
+        if not self.url.strip() and not self.image_keys:
+            raise ValueError("Дайте ссылку или загрузите фото")
+        if self.url and not self.url.strip().lower().startswith(("http://", "https://")):
+            raise ValueError("Ссылка должна начинаться с http:// или https://")
+        if not self.url.strip() and not (self.notes.strip() or self.title.strip()):
+            raise ValueError("Без ссылки опишите товар или тему — ИИ напишет сценарий по описанию")
+        return self
+
+
+@router.get("/link-video/models")
+async def link_video_models(user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    """Видеомодели, которые оживляют картинку (для сцен ролика из ссылки)."""
+    rows = (await session.scalars(select(CatalogModel).where(CatalogModel.enabled.is_(True),
+                                                             CatalogModel.category == "video")
+                                  .order_by(CatalogModel.family_name, CatalogModel.title))).all()
+    return [model_view(m) | {"scene_cost": float(budget.estimate(m, production.scene_params(
+                m, "x", "https://x/x.jpg", link_video.SCENE_SECONDS)))}
+            for m in rows if production.image_field(m) is not None]
+
+
+@router.post("/link-video")
+async def create_link_video(data: LinkVideoIn, user: User = Depends(current_user),
+                            session: AsyncSession = Depends(get_session)):
+    if await stopped(session):
+        raise HTTPException(409, "Включён «Стоп всё» — новые задачи не запускаются")
+    if not await get_key(session, "higgsfield"):
+        raise HTTPException(400, "Нет ключа Higgsfield — добавьте его в админке, раздел «Ключи»")
+    if (data.voice or data.subtitles) and not await get_key(session, "openai"):
+        raise HTTPException(400, "Для озвучки и субтитров нужен ключ OpenAI — добавьте его или выключите их")
+    model = await session.get(CatalogModel, data.endpoint_id)
+    if model is None or not model.enabled:
+        raise HTTPException(404, "Модель не найдена или выключена")
+    if production.image_field(model) is None:
+        raise HTTPException(400, "Эта модель не принимает картинку — выберите модель «image to video»")
+    for key in data.image_keys:
+        if not key.startswith(f"uploads/{user.id}/"):
+            raise HTTPException(400, "Фото не найдено — загрузите его снова")
+    job = Job(user_id=user.id, kind="link_video", title=data.title.strip(), options=data.model_dump(), state={},
+              result={}, stage="В очереди")
     session.add(job)
     await session.commit()
     return job_view(job, [])

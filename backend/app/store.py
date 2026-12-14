@@ -27,6 +27,7 @@ PLAIN_SECRETS = {"youtube_cookies", "download_proxy"}
 LLM_TASKS = {
     "prompt": "Помощник промптов",
     "clips": "Нарезка: выбор лучших моментов",
+    "link_video": "Видео из ссылки: сценарий",
 }
 
 DEFAULTS: dict[str, dict] = {

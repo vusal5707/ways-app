@@ -166,3 +166,11 @@ async def thumbnail(src: Path, out: Path, at: float = 0.5) -> Path:
     await run("ffmpeg", "-y", "-v", "error", "-ss", f"{at:.3f}", "-i", str(src), "-frames:v", "1",
               "-vf", "scale=360:-2", "-q:v", "4", str(out), timeout=120)
     return out
+
+
+async def probe_audio(path: Path) -> float:
+    out = await run("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(path), timeout=60)
+    try:
+        return float((json.loads(out or "{}").get("format") or {}).get("duration") or 0)
+    except ValueError:
+        return 0.0

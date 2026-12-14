@@ -143,7 +143,9 @@ async def create_generation(data: GenerateIn, user: User = Depends(current_user)
 async def list_generations(user: User = Depends(current_user), session: AsyncSession = Depends(get_session),
                            status: str | None = None, category: str | None = None, favorite: bool | None = None,
                            q: str | None = None, page: int = Query(1, ge=1), per_page: int = Query(30, ge=1, le=100)):
-    query = select(Generation).where(Generation.user_id == user.id)
+    # сцены, из которых задачи собирают ролики, в библиотеке не показываем — только готовые ролики
+    query = select(Generation).where(Generation.user_id == user.id,
+                                     or_(Generation.job_id.is_(None), Generation.endpoint_id.startswith("ways/")))
     if status == "active":
         query = query.where(Generation.status.in_(budget.PENDING))
     elif status == "failed":
