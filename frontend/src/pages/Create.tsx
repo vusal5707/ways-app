@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Loader2, Save, Search, Sparkles, Wand2, X } from "lucide-react";
+import { ArrowUp, ChevronDown, Layers, Lightbulb, Loader2, RotateCcw, Save, Search, SlidersHorizontal, Sparkles, Tag, Wand2, X } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import clsx from "clsx";
 import { toast } from "sonner";
 import { Link } from "react-router-dom";
 import { ACTIVE, api, usd, type Generation, type Me, type ModelFull, type ModelSummary } from "../lib/api";
 import SchemaForm, { Field, QUICK, label, type Values } from "../components/SchemaForm";
 import GenCard from "../components/GenCard";
+import { EmptyState, Skeleton, Logo } from "../components/ui";
 
 type Preset = { id: number; name: string; endpoint_id: string; params: Values };
 
@@ -25,10 +27,14 @@ function ModelPicker({ models, value, onChange }: { models: ModelSummary[]; valu
   return (
     <div className="relative">
       <button type="button" className="chip chip-on" onClick={() => setOpen(!open)}>
-        {current ? current.title : "Выберите модель"} <ChevronDown size={14} />
+        <Layers size={13} /> {current ? current.title : "Выберите модель"}
+        <ChevronDown size={14} className={clsx("transition-transform", open && "rotate-180")} />
       </button>
+      <AnimatePresence>
       {open && (
-        <div className="card absolute left-0 top-10 z-40 max-h-[70vh] w-[min(92vw,480px)] overflow-hidden shadow-2xl">
+        <motion.div initial={{ opacity: 0, y: -6, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.98 }} transition={{ duration: 0.18 }}
+                    className="card absolute left-0 top-10 z-40 max-h-[70vh] w-[min(92vw,480px)] origin-top-left overflow-hidden !shadow-2xl">
           <div className="flex items-center gap-2 border-b border-line p-3">
             <Search size={16} className="text-muted" />
             <input autoFocus className="flex-1 bg-transparent text-sm outline-none" placeholder="Поиск модели"
@@ -43,8 +49,8 @@ function ModelPicker({ models, value, onChange }: { models: ModelSummary[]; valu
                 <div className="px-2 py-1 text-xs font-medium text-muted">{family}</div>
                 {items.map((m) => (
                   <button key={m.endpoint_id}
-                          className={clsx("block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-surface-2",
-                            m.endpoint_id === value && "bg-accent/15")}
+                          className={clsx("block w-full rounded-lg px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2",
+                            m.endpoint_id === value && "bg-accent/15 text-accent-strong")}
                           onClick={() => { onChange(m.endpoint_id); setOpen(false); }}>
                     <div>{m.title.replace(`${family} — `, "")}</div>
                     <div className="text-xs text-muted">
@@ -56,8 +62,9 @@ function ModelPicker({ models, value, onChange }: { models: ModelSummary[]; valu
             ))}
             {!filtered.length && <div className="p-4 text-sm text-muted">Ничего не найдено</div>}
           </div>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -142,104 +149,139 @@ export default function Create({ me }: { me: Me }) {
 
   if (models.isSuccess && !models.data.length) {
     return (
-      <div className="card mx-auto max-w-lg p-8 text-center">
-        <div className="mb-2 text-lg font-medium">Каталог моделей пуст</div>
-        <p className="mb-4 text-sm text-muted">Обновите каталог Higgsfield в админке — модели и их параметры подтянутся автоматически.</p>
-        {me.role === "owner" && <Link className="btn btn-primary" to="/admin/catalog">Открыть каталог</Link>}
+      <div className="mx-auto max-w-lg">
+        <EmptyState icon={Layers} title="Каталог моделей пуст"
+                    text="Обновите каталог Higgsfield в админке — модели и их параметры подтянутся автоматически.">
+          {me.role === "owner" && <Link className="btn btn-primary" to="/admin/catalog">Открыть каталог</Link>}
+        </EmptyState>
       </div>
     );
   }
 
   const quick = QUICK.filter((n) => n in props);
   const est = estimate.data;
+  const canSend = !!endpoint && !generate.isPending && (!hasPrompt || !!prompt.trim());
 
   return (
-    <div className="mx-auto grid max-w-7xl gap-6 lg:grid-cols-[1fr_340px]">
-      <div className="space-y-4">
-        <div className="card p-4">
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            {models.data && <ModelPicker models={models.data} value={endpoint} onChange={changeModel} />}
+    <div className="mx-auto grid max-w-7xl gap-8 lg:grid-cols-[1fr_340px]">
+      <div className="min-w-0 space-y-5">
+        <div className="pt-2 text-center md:pt-6">
+          <div className="mx-auto mb-4 w-fit"><Logo size={44} /></div>
+          <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Что снимаем сегодня?</h1>
+          <p className="mt-1 text-sm text-muted">Опишите идею своими словами — ИИ доработает промпт под модель</p>
+        </div>
+
+        {/* поле ввода в стиле чата */}
+        <div className="card composer relative !rounded-3xl p-3 md:p-4">
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            {models.data ? <ModelPicker models={models.data} value={endpoint} onChange={changeModel} /> : <Skeleton className="h-7 w-40 !rounded-full" />}
             {presets.data?.filter((p) => p.endpoint_id === endpoint || !endpoint).slice(0, 6).map((p) => (
               <button key={p.id} className={clsx("chip", presetName === p.name && "chip-on")} onClick={() => applyPreset(p)}>
-                {p.name}
+                <Tag size={12} /> {p.name}
               </button>
             ))}
           </div>
           {hasPrompt && (
             <textarea
-              className="min-h-32 w-full resize-y bg-transparent text-lg outline-none placeholder:text-muted"
-              placeholder="Опишите ролик: что в кадре, действие, камера, свет, настроение…"
+              className="min-h-28 w-full resize-none bg-transparent px-1 py-2 text-[17px] leading-relaxed outline-none placeholder:text-muted md:min-h-32"
+              placeholder="Например: неоновый город ночью, дрон пролетает между небоскрёбами, дождь, отражения…"
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) generate.mutate(); }}
+              onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canSend) generate.mutate(); }}
             />
           )}
-          <div className="mt-2 flex flex-wrap items-center gap-2">
+          {!!quick.length && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-1 pt-3">
+              {quick.map((name) => (
+                <div key={name} className="flex items-center gap-1.5">
+                  <span className="text-xs text-muted">{label(name, props[name])}</span>
+                  <div className="max-w-[420px]">
+                    <Field name={name} schema={props[name]} value={values[name]} onChange={(v) => setValues({ ...values, [name]: v })} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="mt-3 flex flex-wrap items-center gap-2 px-1">
             {hasPrompt && (
               <button className="chip" disabled={!prompt.trim() || improve.isPending} onClick={() => improve.mutate()}
                       title="ИИ перепишет идею в подробный промпт под выбранную модель">
-                {improve.isPending ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />} Улучшить промпт
+                {improve.isPending ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} className="text-accent-strong" />} Улучшить промпт
               </button>
             )}
-            {quick.map((name) => (
-              <div key={name} className="flex items-center gap-1.5">
-                <span className="text-xs text-muted">{label(name, props[name])}:</span>
-                <div className="max-w-[420px]">
-                  <Field name={name} schema={props[name]} value={values[name]} onChange={(v) => setValues({ ...values, [name]: v })} />
+            <button className={clsx("chip", advanced && "chip-on")} onClick={() => setAdvanced(!advanced)}>
+              <SlidersHorizontal size={13} /> Параметры
+            </button>
+            <div className="flex items-center gap-1 rounded-full border border-line bg-surface-2 p-0.5" title="Сколько вариантов сделать">
+              {[1, 2, 3, 4].map((n) => (
+                <button key={n} onClick={() => setVariants(n)}
+                        className={clsx("relative h-6 w-7 rounded-full text-xs transition-colors", variants === n ? "text-white" : "text-muted hover:text-main")}>
+                  {variants === n && <motion.span layoutId="variants" className="absolute inset-0 rounded-full bg-accent" transition={{ type: "spring", stiffness: 500, damping: 35 }} />}
+                  <span className="relative">×{n}</span>
+                </button>
+              ))}
+            </div>
+            <button className={clsx("chip", aiLabel && "chip-on")} onClick={() => setAiLabel(!aiLabel)}
+                    title="Отметка «Создано ИИ» при публикации">
+              Метка ИИ {aiLabel ? "вкл" : "выкл"}
+            </button>
+            <div className="ml-auto flex items-center gap-3">
+            <div className="text-right text-sm tabular-nums">
+              {est && (est.price_known ? <span>≈ {usd(est.cost * variants)}</span> : <span className="text-xs text-muted">цена не задана</span>)}
+              {est?.budget_error && <div className="text-xs text-danger">{est.budget_error}</div>}
+            </div>
+            <span className="kbd hidden md:inline">Ctrl ↵</span>
+            <button className={clsx("grid h-10 w-10 place-items-center rounded-full text-white transition active:scale-95 disabled:opacity-40",
+                                   canSend && "hover:shadow-[0_0_24px_rgba(139,92,246,.7)]")}
+                    style={{ background: "linear-gradient(135deg,#a78bfa,#7c3aed 60%,#d946ef)" }}
+                    disabled={!canSend} onClick={() => generate.mutate()} title="Создать">
+              {generate.isPending ? <Loader2 size={18} className="animate-spin" /> : <ArrowUp size={18} />}
+            </button>
+            </div>
+          </div>
+        </div>
+
+        <AnimatePresence initial={false}>
+          {advanced && (
+            <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }} className="overflow-hidden">
+              <div className="card space-y-4 p-4 md:p-5">
+                <div className="flex items-center justify-between">
+                  <div className="text-sm font-medium">Все параметры модели</div>
+                  <button className="btn btn-quiet btn-icon" onClick={() => setAdvanced(false)}><X size={16} /></button>
+                </div>
+                {model.data ? <SchemaForm schema={schema} values={values} onChange={setValues} skip={["prompt", ...quick]} />
+                  : <div className="space-y-3"><Skeleton className="h-10" /><Skeleton className="h-10" /></div>}
+                {!!model.data?.usage_notes.length && (
+                  <details className="text-xs text-muted">
+                    <summary className="cursor-pointer">Особенности модели</summary>
+                    <ul className="mt-2 list-disc space-y-1 pl-5">{model.data.usage_notes.map((n) => <li key={n}>{n}</li>)}</ul>
+                  </details>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button className="btn btn-ghost" onClick={() => {
+                    const name = window.prompt("Название пресета, например «неон 9:16»");
+                    if (name?.trim()) savePreset.mutate(name.trim());
+                  }}>
+                    <Save size={16} /> Сохранить как пресет
+                  </button>
+                  <button className="btn btn-quiet" onClick={() => { setValues({}); setPresetName(""); }}><RotateCcw size={14} /> Сбросить</button>
                 </div>
               </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="card">
-          <button className="flex w-full items-center justify-between p-4 text-sm" onClick={() => setAdvanced(!advanced)}>
-            <span>Все параметры модели</span>
-            <ChevronDown size={16} className={clsx("transition", advanced && "rotate-180")} />
-          </button>
-          {advanced && (
-            <div className="space-y-4 border-t border-line p-4">
-              {model.data && <SchemaForm schema={schema} values={values} onChange={setValues} skip={["prompt", ...quick]} />}
-              {!!model.data?.usage_notes.length && (
-                <details className="text-xs text-muted">
-                  <summary className="cursor-pointer">Особенности модели</summary>
-                  <ul className="mt-2 list-disc space-y-1 pl-5">{model.data.usage_notes.map((n) => <li key={n}>{n}</li>)}</ul>
-                </details>
-              )}
-              <div className="flex flex-wrap items-center gap-2">
-                <button className="btn btn-ghost" onClick={() => {
-                  const name = window.prompt("Название пресета, например «неон 9:16»");
-                  if (name?.trim()) savePreset.mutate(name.trim());
-                }}>
-                  <Save size={16} /> Сохранить как пресет
-                </button>
-                <button className="btn btn-ghost" onClick={() => { setValues({}); setPresetName(""); }}>Сбросить</button>
-              </div>
-            </div>
+            </motion.div>
           )}
-        </div>
+        </AnimatePresence>
 
-        <div className="card flex flex-wrap items-center gap-3 p-4">
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs text-muted">Вариантов:</span>
-            {[1, 2, 3, 4].map((n) => (
-              <button key={n} className={clsx("chip !px-3", variants === n && "chip-on")} onClick={() => setVariants(n)}>{n}</button>
+        {hasPrompt && !prompt && (
+          <div className="flex flex-wrap justify-center gap-2">
+            {IDEAS.map((idea, i) => (
+              <button key={idea} className="chip reveal text-muted hover:text-main" style={{ "--i": i } as React.CSSProperties}
+                      onClick={() => setPrompt(idea)}>
+                <Lightbulb size={12} className="text-accent-strong" /> {idea}
+              </button>
             ))}
           </div>
-          <button className={clsx("chip", aiLabel && "chip-on")} onClick={() => setAiLabel(!aiLabel)}
-                  title="Отметка «Создано ИИ» при публикации">
-            Метка ИИ: {aiLabel ? "вкл" : "выкл"}
-          </button>
-          <div className="flex-1" />
-          <div className="text-right text-sm">
-            {est && (est.price_known ? <span>≈ {usd(est.cost * variants)}</span> : <span className="text-muted">цена не задана</span>)}
-            {est?.budget_error && <div className="text-xs text-danger">{est.budget_error}</div>}
-          </div>
-          <button className="btn btn-primary" disabled={!endpoint || generate.isPending || (hasPrompt && !prompt.trim())}
-                  onClick={() => generate.mutate()}>
-            {generate.isPending ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />} Создать
-          </button>
-        </div>
+        )}
       </div>
 
       <aside className="space-y-3">
@@ -247,9 +289,19 @@ export default function Create({ me }: { me: Me }) {
           <div className="text-sm font-medium">Очередь</div>
           <Link to="/library" className="text-xs text-muted hover:text-main">Вся библиотека →</Link>
         </div>
-        {queue.data?.items.map((g) => <GenCard key={g.id} gen={g} />)}
-        {queue.data && !queue.data.items.length && <div className="card p-6 text-center text-sm text-muted">Здесь появятся ваши ролики</div>}
+        {!queue.data && [0, 1, 2].map((i) => <Skeleton key={i} className="h-40 !rounded-2xl" />)}
+        {queue.data?.items.map((g, i) => <GenCard key={g.id} gen={g} i={i} />)}
+        {queue.data && !queue.data.items.length && (
+          <EmptyState icon={Sparkles} title="Здесь появятся ваши ролики" text="Прогресс генерации будет виден прямо тут." />
+        )}
       </aside>
     </div>
   );
 }
+
+const IDEAS = [
+  "Кофе наливают в чашку, макро, утренний свет",
+  "Неоновый город ночью, пролёт дрона",
+  "Кроссовок крутится в воздухе, студийный фон",
+  "Волны разбиваются о скалы на закате",
+];
