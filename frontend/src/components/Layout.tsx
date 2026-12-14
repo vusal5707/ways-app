@@ -58,10 +58,19 @@ const NAV: NavItem[] = [
 ];
 const ADMIN: NavItem = { to: "/admin", label: "Админка", icon: Shield };
 
-/** Сколько роликов ждут решения — кружок на пункте «Публикации» */
+/** Сколько роликов ждут решения — кружок на пункте «Публикации»; на «Админке» — точка, если вышла новая версия */
 function Badge({ to }: { to: string }) {
   const dash = useDashboard();
+  const upd = useQuery({ queryKey: ["update"], enabled: to === "/admin", refetchInterval: 60_000,
+                         queryFn: () => api<{ update_available: boolean }>("/api/admin/update") });
   const n = to === "/publications" ? dash.data?.publications?.awaiting ?? 0 : 0;
+  if (to === "/admin" && upd.data?.update_available) {
+    return (
+      <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} title="Доступна новая версия"
+                   className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-accent ring-2 ring-[var(--bg)]"
+                   style={{ boxShadow: "0 0 10px rgba(139,92,246,.9)" }} />
+    );
+  }
   if (!n) return null;
   return (
     <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }}
