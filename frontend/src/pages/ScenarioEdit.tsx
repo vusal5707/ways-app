@@ -142,8 +142,8 @@ export default function ScenarioEdit() {
     onError: err,
   });
 
-  if (sc.isError) return <div className="mx-auto max-w-3xl"><PageHeader title="Сценарий не найден" /><Link className="btn btn-ghost" to="/scenarios"><ArrowLeft size={16} /> К сценариям</Link></div>;
-  if (!loaded || !draft || !meta.data) return <div className="mx-auto max-w-4xl"><SkeletonRows count={5} /></div>;
+  if (sc.isError) return <div className="max-w-3xl"><PageHeader title="Сценарий не найден" /><Link className="btn btn-ghost" to="/scenarios"><ArrowLeft size={16} /> К сценариям</Link></div>;
+  if (!loaded || !draft || !meta.data) return <div className="max-w-4xl"><SkeletonRows count={5} /></div>;
   const m = meta.data;
   const set = (p: Partial<Draft>) => setDraft({ ...draft, ...p });
   const setSteps = (steps: ScStep[]) => set({ steps });
@@ -170,7 +170,7 @@ export default function ScenarioEdit() {
   const hasLlmStep = draft.steps.some((s) => s.type === "idea" || (s.type === "condition" && s.config.kind === "ai"));
 
   return (
-    <div className={clsx("mx-auto space-y-5 pb-20", view === "canvas" ? "max-w-7xl" : "max-w-4xl")}>
+    <div className={clsx("space-y-5 pb-20", view === "canvas" ? "" : "max-w-4xl")}>
       <div>
         <button className="mb-3 inline-flex items-center gap-1.5 text-sm text-muted hover:text-main" onClick={() => navigate("/scenarios")}>
           <ArrowLeft size={15} /> Сценарии
@@ -183,8 +183,9 @@ export default function ScenarioEdit() {
             <span className={clsx("dot", loaded.enabled ? "bg-ok dot-live" : "bg-zinc-500")} />{loaded.enabled ? "Включён" : "Выключен"}
           </span>
         </div>
-        <input className="mt-1 w-full bg-transparent text-sm text-muted outline-none" value={draft.description} placeholder="Описание"
-               onChange={(e) => set({ description: e.target.value })} />
+        <textarea className="mt-1 w-full resize-none bg-transparent text-sm text-muted outline-none [field-sizing:content]" rows={1}
+                  value={draft.description} placeholder="Описание"
+                  onChange={(e) => set({ description: e.target.value.replace(/\n/g, " ") })} />
       </div>
 
       {hasLlmStep && !m.llm_ready && (
@@ -278,7 +279,7 @@ export default function ScenarioEdit() {
 
       {/* панель сохранения: через портал, иначе анимация страницы «запирает» fixed внутри себя */}
       {createPortal(<div className="glass fixed inset-x-0 bottom-16 z-20 border-t border-line px-4 py-3 md:bottom-0 md:left-[68px] xl:left-60">
-        <div className={clsx("mx-auto flex items-center gap-3", view === "canvas" ? "max-w-7xl" : "max-w-4xl")}>
+        <div className="mx-auto flex max-w-7xl items-center gap-3">
           <span className={clsx("flex-1 text-xs sm:text-sm", dirty ? "text-warn" : "text-muted")}>{dirty ? "Не сохранено" : <span className="hidden sm:inline">Все изменения сохранены</span>}</span>
           {dirty && <button className="btn btn-quiet hidden sm:inline-flex" onClick={() => setDraft(null)}>Отменить</button>}
           <button className="btn btn-ghost" disabled={save.isPending || !dirty} onClick={() => save.mutate({})}>

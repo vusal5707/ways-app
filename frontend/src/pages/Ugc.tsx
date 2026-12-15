@@ -102,7 +102,7 @@ export default function Ugc() {
     (actorMode === "photo" ? actorPhoto.length > 0 : !!image);
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <div className="max-w-5xl space-y-6">
       <PageHeader title="UGC-реклама" subtitle="Ролик «живой человек советует товар»: герой говорит на камеру телефона и держит товар." />
 
       <div className="card reveal space-y-5 p-5" style={stagger(0)}>

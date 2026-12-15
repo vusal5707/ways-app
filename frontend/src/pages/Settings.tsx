@@ -26,7 +26,7 @@ export default function Settings({ me }: { me: Me }) {
   });
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
+    <div className="max-w-3xl space-y-4">
       <PageHeader title="Настройки" subtitle={me.email} />
       <Section icon={User} title="Профиль" i={0}>
         <div>

@@ -133,7 +133,7 @@ export default function Library() {
 
   const items = data.data?.items;
   return (
-    <div className="mx-auto max-w-7xl space-y-5">
+    <div className="space-y-5">
       <PageHeader title="Библиотека" subtitle={data.data ? `${data.data.total} шт.` : " "}>
         <div className="flex flex-1 items-center gap-2 rounded-xl border border-line bg-surface-2 px-3 transition sm:flex-none focus-within:border-accent focus-within:shadow-[0_0_0_3px_rgba(139,92,246,.2)]">
           <Search size={14} className="text-muted" />

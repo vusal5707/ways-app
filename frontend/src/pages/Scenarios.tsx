@@ -298,7 +298,7 @@ export default function Scenarios() {
   });
   const items = list.data?.items ?? [];
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="space-y-6">
       <PageHeader title="Сценарии" subtitle="Автопилот: событие или расписание → идея → ролик → одобрение в Telegram → публикация">
         <button className="btn btn-primary" onClick={() => setGallery(true)}><Plus size={16} /> Новый сценарий</button>
       </PageHeader>
