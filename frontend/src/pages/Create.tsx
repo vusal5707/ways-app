@@ -163,7 +163,7 @@ export default function Create({ me }: { me: Me }) {
   const canSend = !!endpoint && !generate.isPending && (!hasPrompt || !!prompt.trim());
 
   return (
-    <div className="mx-auto grid max-w-7xl gap-8 lg:grid-cols-[1fr_340px]">
+    <div className="grid gap-8 lg:grid-cols-[1fr_340px]">
       <div className="min-w-0 space-y-5">
         <div className="pt-2 text-center md:pt-6">
           <div className="mx-auto mb-4 w-fit"><Logo size={44} /></div>

@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { motion } from "motion/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Film, Home, Link2, LogOut, Moon, OctagonX, Play, Plus, Scissors, Send, Settings, Shield, Sparkles, Sun, UserRound, Wand2, Workflow, type LucideIcon } from "lucide-react";
+import { Film, Home, LayoutGrid, Link2, LogOut, Moon, OctagonX, Play, Plus, Scissors, Send, Settings, Shield, Sparkles, Sun, UserRound, Workflow, type LucideIcon } from "lucide-react";
 import clsx from "clsx";
 import { toast } from "sonner";
 import { api, usd, type BudgetSummary, type Me, type StopState } from "../lib/api";
@@ -29,7 +29,8 @@ export function StopButton({ stop }: { stop?: StopState }) {
   const on = !!stop?.stop_all;
   return (
     <button
-      className={clsx("btn", on ? "btn-ghost !border-danger text-danger" : "btn-danger")}
+      className={clsx("btn max-sm:!px-2.5", on ? "btn-ghost !border-danger text-danger"
+        : "btn-danger max-sm:!bg-none max-sm:!bg-danger/12 max-sm:!text-danger max-sm:!shadow-none")}
       onClick={() => {
         if (!on && !confirm("Остановить всё? Новые генерации не будут запускаться, пока вы не возобновите.")) return;
         toggle.mutate(!on);
@@ -45,26 +46,51 @@ export function StopButton({ stop }: { stop?: StopState }) {
 
 type NavItem = { to: string; label: string; icon: LucideIcon; end?: boolean };
 
-const NAV: NavItem[] = [
-  { to: "/", label: "Главная", icon: Home, end: true },
-  { to: "/create", label: "Создать", icon: Sparkles },
-  { to: "/scenarios", label: "Сценарии", icon: Workflow },
-  { to: "/link-video", label: "Из ссылки", icon: Link2 },
-  { to: "/ugc", label: "UGC", icon: UserRound },
-  { to: "/clips", label: "Нарезка", icon: Scissors },
-  { to: "/library", label: "Библиотека", icon: Film },
-  { to: "/publications", label: "Публикации", icon: Send },
-  { to: "/settings", label: "Настройки", icon: Settings },
+// меню слева разбито на группы, чтобы десять пунктов не сливались в один столбик
+const GROUPS: { title: string; items: NavItem[] }[] = [
+  { title: "", items: [{ to: "/", label: "Главная", icon: Home, end: true }] },
+  { title: "Создание", items: [
+    { to: "/create", label: "Создать", icon: Sparkles },
+    { to: "/link-video", label: "Из ссылки", icon: Link2 },
+    { to: "/ugc", label: "UGC-реклама", icon: UserRound },
+    { to: "/clips", label: "Нарезка", icon: Scissors },
+    { to: "/scenarios", label: "Сценарии", icon: Workflow },
+  ] },
+  { title: "Контент", items: [
+    { to: "/library", label: "Библиотека", icon: Film },
+    { to: "/publications", label: "Публикации", icon: Send },
+  ] },
 ];
+const SETTINGS: NavItem = { to: "/settings", label: "Настройки", icon: Settings };
 const ADMIN: NavItem = { to: "/admin", label: "Админка", icon: Shield };
+
+/** Переключение темы — общее для бокового меню и страницы «Меню» на телефоне */
+export function useThemeToggle(me: Me) {
+  const qc = useQueryClient();
+  const theme = useMutation({
+    mutationFn: (value: "dark" | "light") => api<Me>("/api/auth/me", { method: "PATCH", json: { theme: value } }),
+    onMutate: (value) => qc.setQueryData<Me>(["me"], (old) => old && { ...old, prefs: { ...old.prefs, theme: value } }),
+    onSuccess: (data) => qc.setQueryData(["me"], data),
+  });
+  return () => theme.mutate(me.prefs.theme === "dark" ? "light" : "dark");
+}
+
+export function useLogout() {
+  const qc = useQueryClient();
+  return async () => {
+    await api("/api/auth/logout", { method: "POST" });
+    qc.setQueryData(["me"], null);
+  };
+}
 
 /** Сколько роликов ждут решения — кружок на пункте «Публикации»; на «Админке» — точка, если вышла новая версия */
 function Badge({ to }: { to: string }) {
   const dash = useDashboard();
-  const upd = useQuery({ queryKey: ["update"], enabled: to === "/admin", refetchInterval: 60_000,
+  const adminDot = to === "/admin" || to === "/menu-owner";
+  const upd = useQuery({ queryKey: ["update"], enabled: adminDot, refetchInterval: 60_000,
                          queryFn: () => api<{ update_available: boolean }>("/api/admin/update") });
   const n = to === "/publications" ? dash.data?.publications?.awaiting ?? 0 : 0;
-  if (to === "/admin" && upd.data?.update_available) {
+  if (adminDot && upd.data?.update_available) {
     return (
       <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} title="Доступна новая версия"
                    className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-accent ring-2 ring-[var(--bg)]"
@@ -120,87 +146,85 @@ function BudgetPill({ b }: { b: BudgetSummary }) {
   );
 }
 
-const TOOL_PATHS = new Set(["/link-video", "/ugc", "/clips", "/scenarios"]);
-const TOOLS_ITEM: NavItem = { to: "/tools", label: "Студия", icon: Wand2 };
+// пункты, которые на телефоне живут на странице «Меню»
+const MENU_PATHS = new Set(["/tools", "/link-video", "/ugc", "/clips", "/scenarios", "/settings", "/admin"]);
 
 export default function Layout({ me }: { me: Me }) {
-  const qc = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
   const dash = useDashboard();
   const owner = me.role === "owner";
-  const nav = owner ? [...NAV, ADMIN] : NAV;
-  // на телефоне «Создать» — круглая кнопка по центру нижнего меню, а инструменты собраны в один пункт
-  const mobile = nav.filter((n) => n.to !== "/create" && !TOOL_PATHS.has(n.to));
-  mobile.splice(1, 0, TOOLS_ITEM);
-  const mid = Math.ceil(mobile.length / 2);
-
-  const theme = useMutation({
-    mutationFn: (value: "dark" | "light") => api<Me>("/api/auth/me", { method: "PATCH", json: { theme: value } }),
-    onMutate: (value) => qc.setQueryData<Me>(["me"], (old) => old && { ...old, prefs: { ...old.prefs, theme: value } }),
-    onSuccess: (data) => qc.setQueryData(["me"], data),
-  });
-  const toggleTheme = () => theme.mutate(me.prefs.theme === "dark" ? "light" : "dark");
-
-  async function logout() {
-    await api("/api/auth/logout", { method: "POST" });
-    qc.setQueryData(["me"], null);
-  }
+  const toggleTheme = useThemeToggle(me);
+  const logout = useLogout();
 
   const b = dash.data?.budget;
   const stopped = dash.data?.stop?.stop_all;
   const section = "/" + (location.pathname.split("/")[1] ?? "");
+  const groups = [...GROUPS, { title: "Система", items: owner ? [SETTINGS, ADMIN] : [SETTINGS] }];
 
   return (
     <div className="flex h-full">
       <div className="app-backdrop" />
 
       {/* меню слева — на компьютере: иконки, на широком экране с подписями */}
-      <aside className="glass hidden w-[68px] shrink-0 flex-col gap-1 border-r border-line px-3 py-4 md:flex xl:w-60">
-        <div className="mb-6 flex items-center gap-3 px-0.5">
+      <aside className="glass hidden w-[68px] shrink-0 flex-col border-r border-line px-3 py-4 md:flex xl:w-60">
+        <NavLink to="/" className="mb-5 flex items-center gap-3 px-0.5">
           <Logo size={34} />
           <div className="hidden leading-tight xl:block">
             <div className="font-semibold tracking-tight">Ways</div>
             <div className="text-xs text-muted">видео-фабрика</div>
           </div>
+        </NavLink>
+        <nav className="no-scrollbar -mx-1 flex-1 space-y-4 overflow-y-auto px-1">
+          {groups.map((g, gi) => (
+            <div key={gi} className="space-y-0.5">
+              {g.title && (
+                <>
+                  <div className="hidden px-3 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted/70 xl:block">{g.title}</div>
+                  <div className="mx-2 mb-2 border-t border-line xl:hidden" />
+                </>
+              )}
+              {g.items.map((item) => <SideLink key={item.to} item={item} />)}
+            </div>
+          ))}
+        </nav>
+        <div className="mt-3 space-y-0.5 border-t border-line pt-3">
+          <div className="mb-1 hidden truncate px-3 text-xs text-muted xl:block" title={me.email}>{me.name || me.email}</div>
+          <button className="nav-item flex h-10 w-full items-center gap-3 rounded-xl px-[11px] text-sm text-muted transition hover:bg-surface-2 hover:text-main"
+                  title="Сменить тему" onClick={toggleTheme}>
+            <motion.span key={me.prefs.theme} initial={{ rotate: -90, opacity: 0 }} animate={{ rotate: 0, opacity: 1 }}>
+              {me.prefs.theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+            </motion.span>
+            <span className="hidden xl:inline">{me.prefs.theme === "dark" ? "Светлая тема" : "Тёмная тема"}</span>
+          </button>
+          <button className="nav-item flex h-10 w-full items-center gap-3 rounded-xl px-[11px] text-sm text-muted transition hover:bg-surface-2 hover:text-main"
+                  title="Выйти" onClick={logout}>
+            <LogOut size={18} /> <span className="hidden xl:inline">Выйти</span>
+          </button>
         </div>
-        {nav.map((item) => <SideLink key={item.to} item={item} />)}
-        <div className="flex-1" />
-        <div className="mb-2 hidden truncate px-3 text-xs text-muted xl:block">{me.name || me.email}</div>
-        <button className="nav-item flex h-10 items-center gap-3 rounded-xl px-[11px] text-sm text-muted transition hover:bg-surface-2 hover:text-main"
-                title="Тема" onClick={toggleTheme}>
-          <motion.span key={me.prefs.theme} initial={{ rotate: -90, opacity: 0 }} animate={{ rotate: 0, opacity: 1 }}>
-            {me.prefs.theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
-          </motion.span>
-          <span className="hidden xl:inline">{me.prefs.theme === "dark" ? "Светлая тема" : "Тёмная тема"}</span>
-        </button>
-        <button className="nav-item flex h-10 items-center gap-3 rounded-xl px-[11px] text-sm text-muted transition hover:bg-surface-2 hover:text-main"
-                title="Выйти" onClick={logout}>
-          <LogOut size={18} /> <span className="hidden xl:inline">Выйти</span>
-        </button>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="glass sticky top-0 z-20 flex items-center gap-3 border-b border-line px-4 py-2.5 md:px-8">
-          <div className="flex items-center gap-2 md:hidden"><Logo size={28} /><span className="font-semibold tracking-tight">Ways</span></div>
+        <header className="glass sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-line px-4 md:h-16 md:px-8">
+          <NavLink to="/" className="flex items-center gap-2 md:hidden"><Logo size={28} /><span className="font-semibold tracking-tight">Ways</span></NavLink>
           {stopped && (
             <motion.span initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }}
                          className="inline-flex items-center gap-2 rounded-full border border-danger/30 bg-danger/10 px-3 py-1 text-xs text-danger">
-              <span className="dot dot-live bg-danger" /> Всё остановлено
+              <span className="dot dot-live bg-danger" /> <span className="hidden sm:inline">Всё</span> остановлено
             </motion.span>
           )}
           <div className="flex-1" />
           {b && <BudgetPill b={b} />}
-          <button className="btn btn-quiet btn-icon md:hidden" onClick={toggleTheme} title="Тема">
-            {me.prefs.theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
-          </button>
           {owner && <StopButton stop={dash.data?.stop} />}
-          <button className="btn btn-primary hidden md:inline-flex" onClick={() => navigate("/create")}>
-            <Plus size={16} /> Создать
-          </button>
+          {section !== "/create" && (
+            <button className="btn btn-primary hidden md:inline-flex" onClick={() => navigate("/create")}>
+              <Plus size={16} /> Создать
+            </button>
+          )}
         </header>
-        <main className="flex-1 overflow-y-auto px-4 pb-28 pt-5 md:px-8 md:pb-10 md:pt-7">
-          <motion.div key={section} initial={{ opacity: 0, y: 10, filter: "blur(4px)" }}
+        <main className="flex-1 overflow-y-auto px-4 pb-28 pt-5 md:px-8 md:pb-12 md:pt-8">
+          <motion.div key={section} className="mx-auto w-full max-w-7xl"
+                      initial={{ opacity: 0, y: 10, filter: "blur(4px)" }}
                       animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
                       transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}>
             <Outlet />
@@ -208,11 +232,12 @@ export default function Layout({ me }: { me: Me }) {
         </main>
       </div>
 
-      {/* нижнее меню — на телефоне */}
+      {/* нижнее меню — на телефоне: 4 пункта и круглая «Создать» по центру, остальное — в «Меню» */}
       <nav className="glass fixed inset-x-0 bottom-0 z-30 border-t border-line pb-[env(safe-area-inset-bottom)] md:hidden">
-        <div className="flex items-end justify-around px-2">
-          {mobile.slice(0, mid).map((item) => <BottomLink key={item.to} item={item} />)}
-          <NavLink to="/create" className="-mt-5 mb-1 flex flex-col items-center gap-1 text-[11px]">
+        <div className="mx-auto flex max-w-md items-end px-1">
+          <BottomLink item={{ to: "/", label: "Главная", icon: Home, end: true }} />
+          <BottomLink item={{ to: "/library", label: "Библиотека", icon: Film }} />
+          <NavLink to="/create" className="-mt-5 mb-1 flex flex-1 flex-col items-center gap-1 text-[11px]">
             {({ isActive }) => (
               <>
                 <span className="grid h-12 w-12 place-items-center rounded-2xl text-white transition active:scale-95"
@@ -220,32 +245,34 @@ export default function Layout({ me }: { me: Me }) {
                                boxShadow: "0 8px 24px -6px rgba(139,92,246,.9), 0 0 0 4px var(--bg)" }}>
                   <Plus size={22} />
                 </span>
-                <span className={isActive ? "text-accent-strong" : "text-muted"}>Создать</span>
+                <span className={isActive ? "text-main" : "text-muted"}>Создать</span>
               </>
             )}
           </NavLink>
-          {mobile.slice(mid).map((item) => <BottomLink key={item.to} item={item} />)}
+          <BottomLink item={{ to: "/publications", label: "Публикации", icon: Send }} />
+          <BottomLink item={{ to: "/tools", label: "Меню", icon: LayoutGrid }} active={MENU_PATHS.has(section)}
+                      badge={owner ? "/menu-owner" : undefined} />
         </div>
       </nav>
     </div>
   );
 }
 
-function BottomLink({ item }: { item: NavItem }) {
+function BottomLink({ item, active, badge }: { item: NavItem; active?: boolean; badge?: string }) {
   const { to, label, icon: Icon, end } = item;
   return (
-    <NavLink to={to} end={end} className="relative flex flex-1 flex-col items-center gap-1 py-2.5 text-[11px]">
-      {({ isActive }) => (
+    <NavLink to={to} end={end} className="relative flex min-w-0 flex-1 flex-col items-center gap-1 py-2.5 text-[11px]">
+      {({ isActive: routeActive }) => { const isActive = active ?? routeActive; return (
         <>
           {isActive && <motion.span layoutId="bottom-active" className="absolute top-0 h-0.5 w-8 rounded-full bg-accent"
                                     style={{ boxShadow: "0 0 12px rgba(139,92,246,.9)" }} />}
           <span className="relative">
             <Icon size={20} className={clsx("transition", isActive ? "text-accent-strong" : "text-muted")} />
-            <Badge to={to} />
+            <Badge to={badge ?? to} />
           </span>
-          <span className={isActive ? "text-main" : "text-muted"}>{label}</span>
+          <span className={clsx("max-w-full truncate", isActive ? "text-main" : "text-muted")}>{label}</span>
         </>
-      )}
+      ); }}
     </NavLink>
   );
 }

@@ -79,7 +79,7 @@ export default function Clips() {
   const ready = mode === "url" ? /^https?:\/\//i.test(url.trim()) : !!file;
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <div className="max-w-5xl space-y-6">
       <PageHeader title="Нарезка длинного видео"
                   subtitle="ИИ найдёт лучшие моменты и сделает из них вертикальные ролики с субтитрами." />
 
@@ -108,9 +108,9 @@ export default function Clips() {
           </div>
         )}
 
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid grid-cols-3 gap-3 sm:gap-4">
           <div>
-            <span className="label">Сколько роликов</span>
+            <span className="label">Роликов</span>
             <input className="input" type="number" min={1} max={15} value={count} onChange={(e) => setCount(Number(e.target.value))} />
           </div>
           <div>

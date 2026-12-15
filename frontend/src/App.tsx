@@ -62,7 +62,7 @@ export default function App() {
           <Route path="clips" element={<Clips />} />
           <Route path="link-video" element={<LinkVideo />} />
           <Route path="ugc" element={<Ugc />} />
-          <Route path="tools" element={<Tools />} />
+          <Route path="tools" element={<Tools me={me.data} />} />
           <Route path="library" element={<Library />} />
           <Route path="publications" element={<Publications />} />
           <Route path="scenarios" element={<Scenarios />} />

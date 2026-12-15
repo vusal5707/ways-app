@@ -25,7 +25,7 @@ function greeting() {
 
 function HomeSkeleton() {
   return (
-    <div className="mx-auto max-w-7xl space-y-6">
+    <div className="space-y-6">
       <Skeleton className="h-8 w-64" />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-28 !rounded-2xl" />)}</div>
       <Skeleton className="h-64 !rounded-2xl" />
@@ -47,25 +47,36 @@ export default function Home({ me }: { me: Me }) {
   const done = d.counts.completed ?? 0;
   const active = (d.counts.queued ?? 0) + (d.counts.submitted ?? 0);
   const failed = (d.counts.failed ?? 0) + (d.counts.nsfw ?? 0);
-  const missingKeys = d.keys?.filter((k) => !k.set || k.check_ok === false) ?? [];
+  // напоминаем только о том, без чего не работает главное: Higgsfield и хотя бы один ИИ.
+  // Cookies, прокси, Upload-Post и Telegram — по желанию, о них подсказывают их разделы.
+  const keys = d.keys ?? [];
+  const isSet = (s: string) => keys.some((k) => k.service === s && k.set);
+  const keyProblems = [
+    ...(keys.length && !isSet("higgsfield") ? ["Higgsfield — без него ролики не создаются"] : []),
+    ...(keys.length && !["anthropic", "openai", "gemini"].some(isSet) ? ["любой ИИ (Claude, GPT или Gemini) — для промптов и подписей"] : []),
+    ...keys.filter((k) => k.set && k.check_ok === false).map((k) => `${k.name} — ключ не прошёл проверку`),
+  ];
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-end gap-4">
         <div className="min-w-0 flex-1">
-          <p className="text-sm text-muted">{new Date().toLocaleDateString("ru", { weekday: "long", day: "numeric", month: "long" })}</p>
+          <p className="text-sm text-muted first-letter:uppercase">{new Date().toLocaleDateString("ru", { weekday: "long", day: "numeric", month: "long" })}</p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight md:text-3xl">
             {greeting()}{me.name ? <>, <span className="text-gradient">{me.name}</span></> : null}
           </h1>
         </div>
-        <Link to="/create" className="btn btn-primary"><Sparkles size={16} /> Новый ролик</Link>
+        <Link to="/create" className="btn btn-primary hidden md:inline-flex"><Sparkles size={16} /> Новый ролик</Link>
       </div>
 
-      {me.role === "owner" && missingKeys.length > 0 && (
+      {me.role === "owner" && keyProblems.length > 0 && (
         <Link to="/admin/keys"
               className="card reveal group flex items-center gap-3 border-warn/40 bg-warn/5 p-4 text-sm hover:border-warn/70">
           <span className="grid h-8 w-8 place-items-center rounded-lg bg-warn/15 text-warn"><KeyRound size={16} /></span>
-          <span className="flex-1">Нужно настроить ключи: <b>{missingKeys.map((k) => k.name).join(", ")}</b></span>
+          <span className="min-w-0 flex-1">
+            <span className="block font-medium">Осталось добавить ключи в админке</span>
+            {keyProblems.map((p) => <span key={p} className="block text-muted">{p}</span>)}
+          </span>
           <ArrowRight size={16} className="text-muted transition-transform group-hover:translate-x-1" />
         </Link>
       )}

@@ -80,7 +80,7 @@ export default function LinkVideo() {
   const ready = (!!url.trim() || (photos.length > 0 && !!notes.trim())) && !!endpoint;
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <div className="max-w-5xl space-y-6">
       <PageHeader title="Видео из ссылки или фото"
                   subtitle="Ссылка на товар или статью → сценарий, оживлённые кадры, озвучка и субтитры." />
 

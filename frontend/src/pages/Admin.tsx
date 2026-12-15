@@ -54,7 +54,7 @@ function System() {
         </div>
         <StopButton stop={s.stop} />
       </div>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2">
         <div className="card reveal p-4" style={stagger(1)}>
           <div className="flex items-center gap-2 text-sm font-medium"><Cpu size={15} className="text-muted" /> Обработчик генераций <span className="flex-1" /><StatusDot ok={s.worker.alive} /></div>
           <div className="mt-2 text-sm text-muted">{s.worker.alive ? "работает" : "не отвечает — проверьте контейнер worker"}</div>
@@ -66,12 +66,28 @@ function System() {
           </div>
           <Progress className="mt-3" value={100 - freePct} tone={freePct <= 10 ? "danger" : undefined} />
         </div>
-        {s.keys.map((k, i) => (
-          <div key={k.service} className="card reveal p-4" style={stagger(i + 3)}>
-            <div className="flex items-center gap-2 text-sm font-medium"><KeyRound size={15} className="text-muted" /> {k.name} <span className="flex-1" /><StatusDot ok={k.set ? k.check_ok : false} /></div>
-            <div className={clsx("mt-2 truncate text-sm", k.set && k.check_ok === false ? "text-danger" : "text-muted")}>{!k.set ? "ключ не задан" : k.check_message || "не проверен"}</div>
-          </div>
-        ))}
+      </div>
+      {/* ключи одним списком: на телефоне девять отдельных плиток были бесконечной лентой */}
+      <div className="card reveal overflow-hidden" style={stagger(3)}>
+        <div className="flex items-center gap-2 px-4 pb-2 pt-4 text-sm font-medium">
+          <KeyRound size={15} className="text-muted" /> Ключи сервисов
+          <span className="text-xs font-normal text-muted">заданы {s.keys.filter((k) => k.set).length} из {s.keys.length}</span>
+          <span className="flex-1" />
+          <NavLink to="/admin/keys" className="text-xs text-muted hover:text-main">Настроить →</NavLink>
+        </div>
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3">
+          {s.keys.map((k) => (
+            <NavLink key={k.service} to="/admin/keys"
+                     className="flex items-center gap-3 border-t border-line px-4 py-3 text-sm transition hover:bg-surface-2">
+              <StatusDot ok={k.set ? k.check_ok : null} />
+              <span className="min-w-0 flex-1 truncate">{k.name}</span>
+              <span className={clsx("max-w-[45%] shrink-0 truncate text-xs", k.set && k.check_ok === false ? "text-danger" : "text-muted")}
+                    title={k.check_message}>
+                {!k.set ? "не задан" : k.check_ok === false ? "ошибка" : k.check_ok ? "работает" : "не проверен"}
+              </span>
+            </NavLink>
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -593,7 +609,7 @@ function Social() {
 export default function Admin() {
   const upd = useQuery({ queryKey: ["update"], queryFn: () => api<UpdateView>("/api/admin/update"), refetchInterval: 60_000 });
   return (
-    <div className="mx-auto max-w-5xl space-y-5">
+    <div className="max-w-5xl space-y-5">
       <PageHeader title="Админка" subtitle="Ключи, модели, бюджет и состояние сервера" />
       <div className="no-scrollbar -mx-4 flex gap-1 overflow-x-auto px-4 md:mx-0 md:px-0">
         {TABS.map((t) => (

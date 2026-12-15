@@ -133,7 +133,7 @@ export default function Publications() {
   let lastDay = "";
   const items = data.data?.items;
   return (
-    <div className="mx-auto max-w-4xl space-y-5">
+    <div className="max-w-4xl space-y-5">
       <PageHeader title="Публикации" subtitle="Одобрение, расписание и результаты в соцсетях" />
       <div className="no-scrollbar -mx-4 flex gap-1 overflow-x-auto px-4 md:mx-0 md:px-0">
         {GROUPS.map((g) => (
