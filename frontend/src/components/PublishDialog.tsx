@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Send, Sparkles, X } from "lucide-react";
 import { Modal, SkeletonRows } from "./ui";
+import { AspectIcon, bestFormat, formatOptions, useFormats } from "./Formats";
 import clsx from "clsx";
 import { toast } from "sonner";
 import {
@@ -42,10 +43,17 @@ function Form({ generationId, pub, onClose, onDone }: Props) {
   const [at, setAt] = useState(toLocalInput(pub?.scheduled_at ?? null));
   const [overrides, setOverrides] = useState<Record<string, string>>(pub?.overrides ?? {});
   const [hint, setHint] = useState("");
+  // свой формат ролика для каждой сети (если ролик пересобран в другие форматы)
+  const family = useFormats(generationId, !editing);
+  const variants = formatOptions(family.data);
+  const [formats, setFormats] = useState<Record<string, string>>({});
 
   const chosen = platforms ?? conf?.platforms ?? [];
   const approvalOn = approval ?? conf?.approval ?? true;
   const whenValue = when ?? conf?.when ?? "now";
+  const hasFormats = !editing && variants.length > 1;
+  const formatFor = (platform: string) => formats[platform] ?? bestFormat(platform, variants, generationId);
+  const groups = hasFormats ? new Set(chosen.map(formatFor)).size : 1;
 
   const suggest = useMutation({
     mutationFn: () => api<{ title: string; caption: string; hashtags: string[] }>("/api/publications/caption", {
@@ -62,11 +70,13 @@ function Form({ generationId, pub, onClose, onDone }: Props) {
         scheduled_at: whenValue === "at" ? fromLocalInput(at) : undefined,
       };
       if (editing) return api<Publication>(`/api/publications/${pub!.id}`, { method: "PATCH", json: body });
-      return api<Publication>("/api/publications", {
-        method: "POST", json: { ...body, generation_id: generationId, approval: approvalOn, when: whenValue } });
+      const perNetwork = hasFormats ? Object.fromEntries(chosen.map((id) => [id, formatFor(id)])) : {};
+      return api<Publication & { created?: number }>("/api/publications", {
+        method: "POST", json: { ...body, generation_id: generationId, approval: approvalOn, when: whenValue, formats: perNetwork } });
     },
-    onSuccess: (p) => {
-      toast.success(editing ? "Сохранено" : approvalOn ? "Отправлено на одобрение" : "Публикация запланирована");
+    onSuccess: (p: Publication & { created?: number }) => {
+      const many = p.created && p.created > 1 ? ` (${p.created} публикации — по формату на группу сетей)` : "";
+      toast.success((editing ? "Сохранено" : approvalOn ? "Отправлено на одобрение" : "Публикация запланирована") + many);
       qc.invalidateQueries({ queryKey: ["publications"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       onDone?.(p);
@@ -97,6 +107,26 @@ function Form({ generationId, pub, onClose, onDone }: Props) {
             ))}
           </div>
         </div>
+
+        {hasFormats && chosen.length > 0 && (
+          <div>
+            <span className="label">Формат для каждой сети</span>
+            <div className="space-y-1.5 rounded-xl border border-line bg-surface-2 p-2.5">
+              {chosen.map((id) => (
+                <div key={id} className="flex flex-wrap items-center gap-1.5">
+                  <span className="w-24 shrink-0 text-xs text-muted">{names[id]}</span>
+                  {variants.map((v) => (
+                    <button key={v.id} className={clsx("chip !gap-1.5 !px-2 !py-0.5 text-xs", formatFor(id) === v.id && "chip-on")}
+                            onClick={() => setFormats({ ...formats, [id]: v.id })}>
+                      <AspectIcon aspect={v.aspect} /> {v.label}
+                    </button>
+                  ))}
+                </div>
+              ))}
+              {groups > 1 && <div className="pt-1 text-xs text-muted">Разные форматы уйдут отдельными публикациями ({groups}) с одним текстом.</div>}
+            </div>
+          </div>
+        )}
 
         <div className="space-y-2">
           <div className="flex items-center gap-2">

@@ -91,6 +91,11 @@ export default function GenCard({ gen, onOpen, i = 0 }: { gen: Generation; onOpe
               <Play size={12} className="ml-0.5 fill-white" />
             </span>
           )}
+          {gen.endpoint_id === "ways/reformat" && typeof gen.params.aspect === "string" && (
+            <span className="absolute left-2 top-2 rounded-md bg-black/55 px-1.5 py-0.5 text-[11px] font-medium text-white backdrop-blur">
+              {gen.params.aspect}
+            </span>
+          )}
           {gen.favorite && <Heart size={16} className="absolute right-2 top-2 fill-accent text-accent drop-shadow" />}
         </div>
       ) : active ? (

@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import budget, jobs, link_video, production, ugc
+from .. import budget, jobs, link_video, media_tools, production, reformat, ugc
 from ..db import get_session
 from ..deps import current_user
 from ..models import CatalogModel, Generation, Job, User, now
@@ -249,6 +249,92 @@ async def create_ugc(data: UgcIn, user: User = Depends(current_user), session: A
     session.add(job)
     await session.commit()
     return job_view(job, [])
+
+
+class ReformatIn(BaseModel):
+    generation_id: str = Field(min_length=1, max_length=32)
+    formats: list[str] = Field(min_length=1, max_length=len(reformat.FORMATS))
+    fit: str = Field(default="blur", pattern="^(crop|blur)$")
+    focus: str = Field(default="auto", pattern="^(auto|center|start|end)$")
+    logo: bool = True
+    subtitles: bool = False
+
+    @model_validator(mode="after")
+    def check(self):
+        bad = [f for f in self.formats if f not in reformat.FORMATS]
+        if bad:
+            raise ValueError("Неизвестный формат: " + ", ".join(bad))
+        self.formats = list(dict.fromkeys(self.formats))
+        return self
+
+
+async def _family_root(session: AsyncSession, user: User, gen_id: str) -> Generation:
+    """Исходный ролик семьи форматов: для пересобранного — его исходник (если он ещё есть)."""
+    g = await session.get(Generation, gen_id)
+    if g is None or g.user_id != user.id:
+        raise HTTPException(404, "Ролик не найден")
+    if g.endpoint_id == reformat.ENDPOINT and (g.params or {}).get("source_id"):
+        root = await session.get(Generation, g.params["source_id"])
+        if root is not None and root.user_id == user.id:
+            return root
+    return g
+
+
+async def family_variants(session: AsyncSession, user_id: int, root_id: str) -> list[Generation]:
+    return list((await session.scalars(select(Generation).where(
+        Generation.user_id == user_id, Generation.endpoint_id == reformat.ENDPOINT,
+        Generation.params["source_id"].as_string() == root_id).order_by(Generation.created_at))).all())
+
+
+@router.post("/reformat")
+async def create_reformat(data: ReformatIn, user: User = Depends(current_user),
+                          session: AsyncSession = Depends(get_session)):
+    """Пересобрать ролик под другие форматы кадра. Платно только распознавание речи для субтитров."""
+    if await stopped(session):
+        raise HTTPException(409, "Включён «Стоп всё» — новые задачи не запускаются")
+    root = await _family_root(session, user, data.generation_id)
+    if root.category != "video" or root.status != "completed" or reformat.source_file(root) is None:
+        raise HTTPException(400, "Пересобрать можно только готовое видео")
+    if data.subtitles and not await get_key(session, "openai"):
+        raise HTTPException(400, "Для субтитров нужен ключ OpenAI — добавьте его в админке или выключите субтитры")
+    busy = await session.scalar(select(func.count()).select_from(Job).where(
+        Job.user_id == user.id, Job.kind == "reformat", Job.status.in_(("queued", "running")),
+        Job.options["generation_id"].as_string() == root.id))
+    if busy:
+        raise HTTPException(409, "Этот ролик уже пересобирается — дождитесь окончания")
+    title = (root.prompt or root.model_title or "Ролик").strip().splitlines()[0][:200]
+    job = Job(user_id=user.id, kind="reformat", title=f"Форматы: {title}",
+              options={**data.model_dump(), "generation_id": root.id}, state={}, result={}, stage="В очереди")
+    session.add(job)
+    await session.commit()
+    return job_view(job, [])
+
+
+@router.get("/generations/{gen_id}/formats")
+async def generation_formats(gen_id: str, user: User = Depends(current_user),
+                             session: AsyncSession = Depends(get_session)):
+    """Исходник и все его форматы: для карточки ролика и выбора формата при публикации."""
+    root = await _family_root(session, user, gen_id)
+    width = height = 0
+    file = reformat.source_file(root) if root.category == "video" else None
+    if file is not None:
+        try:
+            path = get_storage().path(file["key"])
+            if path.is_file():
+                info = await media_tools.probe(path)
+                width, height = info.width, info.height
+        except (ValueError, media_tools.MediaError):
+            pass
+    variants = await family_variants(session, user.id, root.id)
+    active = (await session.scalars(select(Job).where(
+        Job.user_id == user.id, Job.kind == "reformat",
+        Job.options["generation_id"].as_string() == root.id).order_by(Job.created_at.desc()).limit(1))).first()
+    return {
+        "source": gen_view(root) | {"aspect": reformat.aspect_name(width, height), "width": width, "height": height},
+        "variants": [gen_view(g) | {"aspect": (g.params or {}).get("aspect", "")} for g in variants],
+        "job": job_view(active) if active else None,
+        "formats": [{"id": k, "width": w, "height": h, "hint": hint} for k, (w, h, hint) in reformat.FORMATS.items()],
+    }
 
 
 @router.get("/jobs")

@@ -97,7 +97,7 @@ export type Generation = {
 
 export type Job = {
   id: string;
-  kind: "clips" | "link_video" | "ugc";
+  kind: "clips" | "link_video" | "ugc" | "reformat";
   title: string;
   status: "queued" | "running" | "completed" | "failed" | "canceled";
   stage: string;
@@ -111,6 +111,14 @@ export type Job = {
   finished_at: string | null;
   clips?: Generation[];
   scenes?: { total: number; done: number; failed: number };
+};
+
+export type FormatVariant = Generation & { aspect: string };
+export type Formats = {
+  source: Generation & { aspect: string; width: number; height: number };
+  variants: FormatVariant[];
+  job: Job | null;
+  formats: { id: string; width: number; height: number; hint: string }[];
 };
 
 export type KeyInfo = {

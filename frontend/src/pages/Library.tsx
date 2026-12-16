@@ -8,6 +8,7 @@ import { ACTIVE, api, usd, type Generation } from "../lib/api";
 import GenCard, { Media, StatusBadge, useLiveProgress } from "../components/GenCard";
 import { EmptyState, Modal, PageHeader, Progress, SkeletonCards } from "../components/ui";
 import PublishDialog from "../components/PublishDialog";
+import { FormatsPanel } from "../components/Formats";
 
 const FILTERS = [
   { id: "all", label: "Все" },
@@ -27,7 +28,7 @@ function query(filter: string, q: string, page: number) {
   return `/api/generations?${p}`;
 }
 
-function Detail({ gen, onClose }: { gen: Generation; onClose: () => void }) {
+function Detail({ gen, onClose, onOpen }: { gen: Generation; onClose: () => void; onOpen: (g: Generation) => void }) {
   const progress = useLiveProgress(gen);
   const qc = useQueryClient();
   const [publish, setPublish] = useState(false);
@@ -103,7 +104,7 @@ function Detail({ gen, onClose }: { gen: Generation; onClose: () => void }) {
                       onClick={() => navigator.clipboard.writeText(gen.prompt).then(() => toast.success("Скопировано"))}>
                 <Copy size={16} />
               </button>
-              {!ACTIVE.has(gen.status) && <button className="btn btn-ghost" onClick={() => retry.mutate()} title="Повторить"><RotateCcw size={16} /></button>}
+              {!ACTIVE.has(gen.status) && !gen.endpoint_id.startsWith("ways/") && <button className="btn btn-ghost" onClick={() => retry.mutate()} title="Повторить"><RotateCcw size={16} /></button>}
               {ACTIVE.has(gen.status) ? (
                 <button className="btn btn-ghost" onClick={() => cancel.mutate()}>Отменить</button>
               ) : (
@@ -112,6 +113,7 @@ function Detail({ gen, onClose }: { gen: Generation; onClose: () => void }) {
                 </button>
               )}
             </div>
+            <FormatsPanel gen={gen} onOpen={onOpen} />
           </div>
         </div>
         <PublishDialog open={publish} generationId={gen.id} onClose={() => setPublish(false)} />
@@ -167,7 +169,7 @@ export default function Library() {
         </div>
       )}
       <Modal open={!!open} onClose={() => setOpen(null)} className="sm:max-w-4xl">
-        {open && <Detail gen={items?.find((g) => g.id === open.id) ?? open} onClose={() => setOpen(null)} />}
+        {open && <Detail key={open.id} gen={items?.find((g) => g.id === open.id) ?? open} onClose={() => setOpen(null)} onOpen={setOpen} />}
       </Modal>
     </div>
   );
