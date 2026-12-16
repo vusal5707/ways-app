@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowRight, Bell, CalendarHeart, Clock, Copy, Filter, Film, Hourglass, Lightbulb, Link2, MoreHorizontal, Newspaper,
+  ArrowRight, Bell, CalendarHeart, Clock, Copy, Filter, Film, Flame, Hourglass, Lightbulb, Link2, MoreHorizontal, Newspaper,
   Play, Plus, Rss, Scissors, Send, ShoppingBag, Sparkles, Timer, TrendingUp, Trash2, UserRound, Webhook, Workflow,
   X, type LucideIcon,
 } from "lucide-react";
@@ -20,11 +20,11 @@ export const STEP_ICON: Record<string, LucideIcon> = {
   publish: Send, notify: Bell, delay: Hourglass,
 };
 export const TRIGGER_ICON: Record<string, LucideIcon> = {
-  schedule: Clock, interval: Timer, rss: Rss, webhook: Webhook, calendar: CalendarHeart, manual: Play,
+  schedule: Clock, interval: Timer, rss: Rss, webhook: Webhook, calendar: CalendarHeart, trends: TrendingUp, manual: Play,
 };
 const TEMPLATE_ICON: Record<string, LucideIcon> = {
   autopilot: Sparkles, news: Newspaper, product: ShoppingBag, holiday: CalendarHeart, trend: TrendingUp,
-  youtube_clips: Scissors, blank: Workflow,
+  youtube_clips: Scissors, blank: Workflow, trend_autopilot: Flame,
 };
 const DAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
 
@@ -45,6 +45,11 @@ export function triggerText(sc: Scenario): string {
     case "rss": return `новая запись в ленте · проверка раз в ${t.check_minutes} мин`;
     case "webhook": return "запрос с вашего сайта";
     case "calendar": return `праздники (${(t.dates as unknown[] | undefined)?.length ?? 0}) в ${t.time}`;
+    case "trends": {
+      const names: Record<string, string> = { google: "Google", youtube: "YouTube", tiktok: "TikTok" };
+      const src = (t.sources as string[] | undefined)?.length ? (t.sources as string[]).map((s) => names[s] ?? s).join(", ") : "все источники";
+      return `новый тренд · ${src} · проверка раз в ${t.check_minutes} мин`;
+    }
     default: return "только вручную";
   }
 }

@@ -6,6 +6,7 @@ Telegram, пауза. Шаги, которые ждут ролик, возвра
 воркера с того же шага, поэтому после перезапуска ничего не оплачивается повторно."""
 from __future__ import annotations
 
+import copy
 import html
 import logging
 import re
@@ -18,8 +19,8 @@ import httpx
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import budget, db, llm, publishing, telegram
-from .models import CatalogModel, Generation, Job, Preset, Scenario, ScenarioRun, User, new_id, now
+from . import budget, db, llm, publishing, telegram, trends
+from .models import CatalogModel, Generation, Job, Preset, Scenario, ScenarioRun, TrendItem, User, new_id, now
 from .store import get_key, stopped
 
 log = logging.getLogger("ways.scenarios")
@@ -30,6 +31,7 @@ TRIGGERS = {
     "rss": "Новая запись в RSS",
     "webhook": "Вебхук (запрос с другого сайта)",
     "calendar": "Праздник из календаря",
+    "trends": "Новый тренд",
     "manual": "Только вручную",
 }
 
@@ -46,7 +48,7 @@ STEPS = {
 }
 
 SOURCES = {"manual": "вручную", "schedule": "по расписанию", "interval": "по интервалу", "rss": "новая запись в ленте",
-           "webhook": "вебхук", "calendar": "праздник"}
+           "webhook": "вебхук", "calendar": "праздник", "trends": "тренд"}
 
 ACTIVE = ("queued", "running", "waiting")
 FINAL_GEN = ("completed", "failed", "nsfw", "canceled")
@@ -54,6 +56,9 @@ MAX_STEPS = 40
 WAIT_TIMEOUT = timedelta(hours=6)
 
 DEFAULT_LIMITS = {"max_runs_per_day": 3, "max_cost_per_run": 3.0}
+
+TRENDS_TRIGGER = {"type": "trends", "sources": [], "kinds": [], "regions": [], "words": [], "only_new": True,
+                  "check_minutes": 60, "max_per_check": 1}
 
 HOLIDAYS = [
     {"date": "01-01", "name": "Новый год"},
@@ -101,6 +106,18 @@ def templates() -> dict[str, dict]:
                 _step("publish", **publish),
             ],
         },
+        "trend_autopilot": {
+            "name": "Автопилот по трендам",
+            "description": "Каждый день ИИ смотрит свежие тренды Google, YouTube и TikTok, выбирает подходящий вашему "
+                           "каналу и делает по нему ролик на одобрение.",
+            "trigger": {"type": "schedule", "times": ["10:00"], "days": []},
+            "steps": [
+                _step("idea", brief="", topics=[], rotate=True, style="", language="русский", extra="",
+                      use_trends=True, trend_sources=[], trend_kinds=[], trend_count=15),
+                _step("generate", endpoint_id="", preset_id=None, prompt="{{idea.prompt}}", variants=1),
+                _step("publish", **publish),
+            ],
+        },
         "news": {
             "name": "Новость → видео",
             "description": "Новая запись в RSS-ленте сайта или канала превращается в ролик-пересказ.",
@@ -134,15 +151,16 @@ def templates() -> dict[str, dict]:
             ],
         },
         "trend": {
-            "name": "Тренд дня → видео",
-            "description": "Свежие запросы из Google Trends: ИИ отбирает подходящие и делает по ним ролик.",
-            "trigger": {"type": "rss", "url": "https://trends.google.com/trending/rss?geo=RU", "check_minutes": 120,
-                        "max_per_check": 1},
+            "name": "Новый тренд → видео",
+            "description": "Появился новый тренд в Google, YouTube или TikTok — ИИ проверяет, подходит ли он, и делает "
+                           "по нему ролик.",
+            "trigger": copy.deepcopy(TRENDS_TRIGGER),
             "steps": [
                 _step("condition", kind="ai", question="Можно ли по этому тренду сделать ролик для моего канала?",
                       words=[]),
                 _step("idea", brief="", topics=[], rotate=False, style="", language="русский",
-                      extra="Сделай ролик на тему тренда: {{trigger.title}}. {{trigger.text}}"),
+                      extra="Сделай ролик на тему тренда: {{trigger.title}}. {{trigger.text}} "
+                            "Хэштеги тренда: {{trigger.hashtags}}"),
                 _step("generate", endpoint_id="", preset_id=None, prompt="{{idea.prompt}}", variants=1),
                 _step("publish", **publish),
             ],
@@ -208,7 +226,7 @@ def next_fire(trigger: dict, after: datetime) -> datetime | None:
     if kind == "interval":
         hours = max(1, float(trigger.get("hours") or 24))
         return after + timedelta(hours=hours)
-    if kind == "rss":
+    if kind in ("rss", "trends"):
         return after + timedelta(minutes=max(10, int(trigger.get("check_minutes") or 30)))
     tz = _zone(trigger)
     local = after.astimezone(tz)
@@ -378,6 +396,8 @@ async def fire_due(session: AsyncSession) -> int:
         try:
             if kind == "rss":
                 started += await check_rss(session, sc)
+            elif kind == "trends":
+                started += await check_trends(session, sc)
             elif kind == "calendar":
                 day = fired_at.astimezone(_zone(sc.trigger)).date()
                 for h in holidays_on(sc.trigger, day)[:2]:
@@ -413,6 +433,57 @@ async def check_rss(session: AsyncSession, sc: Scenario) -> int:
         if await start_run(session, sc, "rss", item):
             started += 1
     return started
+
+
+# ------------------------------------------------------------------ тренды
+
+async def trend_candidates(session: AsyncSession, sc: Scenario, skip: str = "seen_trends") -> list[TrendItem]:
+    trig = sc.trigger or {}
+    items = await trends.current(session, trig.get("sources") or None, trig.get("kinds") or None,
+                                 trig.get("regions") or None, limit=300)
+    words = [str(w).lower().strip() for w in trig.get("words") or [] if str(w).strip()]
+    if words:
+        items = [t for t in items if any(w in f"{t.title} {t.text}".lower() for w in words)]
+    seen = set((sc.state or {}).get(skip) or [])
+    return [t for t in items if t.id not in seen]
+
+
+def _mark_seen(sc: Scenario, ids: list[str], used: bool = True) -> None:
+    """seen_trends — уже известные проверке триггера, used_trends_ids — по которым уже был запуск."""
+    state = dict(sc.state or {})
+    for name in ("seen_trends", "used_trend_ids") if used else ("seen_trends",):
+        state[name] = (list(ids) + [x for x in state.get(name) or [] if x not in ids])[:1500]
+    sc.state = state
+
+
+async def check_trends(session: AsyncSession, sc: Scenario) -> int:
+    """Новые тренды под фильтр сценария. С «только новые» первая проверка запоминает уже известные тренды."""
+    trig = sc.trigger or {}
+    fresh = await trend_candidates(session, sc)
+    state = dict(sc.state or {})
+    first = not state.get("seeded")
+    state["seeded"] = True
+    state.pop("last_error", None)
+    sc.state = state
+    if first and trig.get("only_new", True):
+        _mark_seen(sc, [t.id for t in fresh], used=False)
+        return 0
+    started = 0
+    for t in fresh[: max(1, int(trig.get("max_per_check") or 1))]:
+        if not await start_run(session, sc, "trends", trends.trigger_data(t)):
+            break
+        _mark_seen(sc, [t.id])
+        started += 1
+    return started
+
+
+async def pick_trend(session: AsyncSession, sc: Scenario) -> dict | None:
+    """Для ручного запуска: самый верхний ещё не использованный тренд под фильтр."""
+    fresh = await trend_candidates(session, sc, skip="used_trend_ids")
+    if not fresh:
+        return None
+    _mark_seen(sc, [fresh[0].id])
+    return trends.trigger_data(fresh[0])
 
 
 # ------------------------------------------------------------------ шаги
@@ -484,6 +555,18 @@ async def step_idea(ctx: Ctx):
         prompt += f"Повод: {trig.get('title', '')}. {str(trig.get('text', ''))[:1500]}\n"
     if ctx.get("extra"):
         prompt += f"Пожелания: {ctx.get('extra')}\n"
+    if ctx.config.get("use_trends"):
+        items = await trends.current(ctx.session, ctx.config.get("trend_sources") or None,
+                                     ctx.config.get("trend_kinds") or None, ctx.config.get("trend_regions") or None,
+                                     limit=max(3, min(40, int(ctx.config.get("trend_count") or 15))))
+        used = set(state.get("used_trends") or [])
+        items = [t for t in items if not any(t.title.lower() in u.lower() for u in used)] or items
+        if items:
+            prompt += ("Что сейчас в трендах (выбери один, который подходит каналу, и обыграй его в ролике; если "
+                       "это хэштег — добавь его в hashtags; укажи выбранный тренд в поле \"trend\" ответа):\n"
+                       + "\n".join(f"{i + 1}. {trends.describe(t)}" for i, t in enumerate(items)) + "\n")
+        else:
+            ctx.log("Тренды ещё не собраны — идея без них", "warn")
     prompt += f"Язык названия и подписи: {ctx.get('language') or 'русский'}\n"
     if recent:
         prompt += "Прошлые идеи (не повторяй): " + "; ".join(recent[:15]) + "\n"
@@ -495,11 +578,15 @@ async def step_idea(ctx: Ctx):
     if not idea.get("prompt"):
         raise StepError("ИИ вернул идею без промпта")
     idea["topic"] = topic
+    trend = _json_field(result.text, "trend")[:300]
+    if trend:
+        idea["trend"] = trend
+        state["used_trends"] = [trend, *(state.get("used_trends") or [])][:40]
     state["recent_ideas"] = [idea["title"], *recent][:30]
     ctx.sc.state = state
     ctx.set_var("idea", idea)
     ctx.remember(done=True)
-    ctx.log(f"Идея: {idea['title']}")
+    ctx.log(f"Идея: {idea['title']}" + (f" (тренд: {trend})" if trend else ""))
     return None
 
 

@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 from . import db
 from .api import admin, auth, jobs, publish, scenarios, studio
 from .api import style as style_api
+from .api import trends as trends_api
 from .config import settings
 from .models import User
 from .security import hash_password
@@ -50,6 +51,7 @@ app.include_router(admin.dashboard)
 app.include_router(publish.router)
 app.include_router(scenarios.router)
 app.include_router(style_api.router)
+app.include_router(trends_api.router)
 
 
 @app.get("/api/health")

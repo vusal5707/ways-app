@@ -12,7 +12,8 @@ export const DAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
 export const VARS = [
   ["{{trigger.title}}", "заголовок новости, товара или праздника"],
   ["{{trigger.link}}", "ссылка из ленты или вебхука"],
-  ["{{trigger.text}}", "текст записи"],
+  ["{{trigger.text}}", "текст записи или описание тренда"],
+  ["{{trigger.hashtags}}", "хэштеги тренда"],
   ["{{idea.title}}", "название идеи от ИИ"],
   ["{{idea.prompt}}", "промпт идеи для видеомодели"],
   ["{{date}}", "сегодняшняя дата"],
@@ -81,6 +82,50 @@ export function ModelSelect({ value, models, onChange, empty = "Выберите
   );
 }
 
+/** Несколько значений из списка: ничего не выбрано — значит «все». */
+export function MultiChips({ value, options, onChange }: { value: string[]; options: Record<string, string>; onChange: (v: string[]) => void }) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      {Object.entries(options).map(([k, label]) => (
+        <button key={k} type="button" className={clsx("chip", value.includes(k) && "chip-on")}
+                onClick={() => onChange(value.includes(k) ? value.filter((x) => x !== k) : [...value, k])}>{label}</button>
+      ))}
+    </div>
+  );
+}
+
+function TrendTriggerForm({ t, set, meta }: { t: ScTrigger; set: (p: Partial<ScTrigger>) => void; meta: ScMeta }) {
+  return (
+    <>
+      <Field label="Источники" hint="Ничего не выбрано — все. Что и как часто собирать, настраивается на странице «Тренды».">
+        <MultiChips value={t.sources ?? []} options={meta.trend_sources} onChange={(v) => set({ sources: v })} />
+      </Field>
+      <Field label="Виды трендов" hint="Ничего не выбрано — все">
+        <MultiChips value={t.kinds ?? []} options={meta.trend_kinds} onChange={(v) => set({ kinds: v })} />
+      </Field>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Страны (коды через запятую)" hint="Пусто — любые, например RU, US">
+          <ListInput value={t.regions ?? []} rows={1} placeholder="RU, US" onChange={(v) => set({ regions: v.map((x) => x.toUpperCase()) })} />
+        </Field>
+        <Field label="Только со словами (по одному в строке)" hint="Пусто — любые тренды">
+          <ListInput value={t.words ?? []} onChange={(v) => set({ words: v })} rows={2} />
+        </Field>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Проверять раз в, минут">
+          <input type="number" min={10} className="input" value={t.check_minutes ?? 60} onChange={(e) => set({ check_minutes: Number(e.target.value) })} />
+        </Field>
+        <Field label="Роликов за одну проверку, не больше">
+          <input type="number" min={1} max={5} className="input" value={t.max_per_check ?? 1} onChange={(e) => set({ max_per_check: Number(e.target.value) })} />
+        </Field>
+      </div>
+      <Toggle on={t.only_new ?? true} onChange={(v) => set({ only_new: v })} label="Только новые тренды"
+              hint="Включено — первая проверка запоминает текущие тренды, ролики будут по появившимся позже. Выключено — сразу берёт самые популярные." />
+      <p className="text-xs text-muted">Ручной запуск берёт самый популярный тренд, по которому ещё не было ролика.</p>
+    </>
+  );
+}
+
 // ------------------------------------------------------------------ триггер
 
 export function TriggerForm({ t, set, meta, sc }: { t: ScTrigger; set: (p: Partial<ScTrigger>) => void; meta: ScMeta; sc: Scenario }) {
@@ -96,6 +141,7 @@ export function TriggerForm({ t, set, meta, sc }: { t: ScTrigger; set: (p: Parti
     rss: { type: "rss", url: "", check_minutes: 30, max_per_check: 1 },
     webhook: { type: "webhook" },
     calendar: { type: "calendar", time: "10:00", days_before: 0, dates: meta.holidays },
+    trends: { type: "trends", sources: [], kinds: [], regions: [], words: [], only_new: true, check_minutes: 60, max_per_check: 1 },
     manual: { type: "manual" },
   };
   const times: string[] = t.times ?? [];
@@ -213,6 +259,8 @@ export function TriggerForm({ t, set, meta, sc }: { t: ScTrigger; set: (p: Parti
         </>
       )}
 
+      {t.type === "trends" && <TrendTriggerForm t={t} set={set} meta={meta} />}
+
       {t.type === "manual" && <p className="text-sm text-muted">Сценарий запускается только кнопкой «Запустить».</p>}
 
       {["schedule", "calendar"].includes(t.type) && (
@@ -255,6 +303,21 @@ export function StepForm({ step, set, meta, models }: { step: ScStep; set: (c: C
           <Field label="Дополнительно">
             <textarea className="input" rows={2} value={c.extra ?? ""} onChange={(e) => up({ extra: e.target.value })} />
           </Field>
+          <Toggle on={!!c.use_trends} onChange={(v) => up({ use_trends: v })} label="Идеи из трендов"
+                  hint="ИИ видит свежие тренды Google, YouTube и TikTok и обыгрывает подходящий каналу" />
+          {c.use_trends && (
+            <div className="space-y-4 rounded-xl border border-line p-4">
+              <Field label="Источники" hint="Ничего не выбрано — все собранные">
+                <MultiChips value={c.trend_sources ?? []} options={meta.trend_sources} onChange={(v) => up({ trend_sources: v })} />
+              </Field>
+              <Field label="Что показывать ИИ">
+                <MultiChips value={c.trend_kinds ?? []} options={meta.trend_kinds} onChange={(v) => up({ trend_kinds: v })} />
+              </Field>
+              <Field label="Сколько трендов показать ИИ">
+                <Chips value={Number(c.trend_count ?? 15)} onChange={(v) => up({ trend_count: v })} options={[[5, "5"], [15, "15"], [30, "30"]]} />
+              </Field>
+            </div>
+          )}
         </div>
       );
     case "condition":

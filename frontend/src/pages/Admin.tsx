@@ -104,6 +104,8 @@ const KEY_HELP: Record<string, string> = {
   download_proxy: "http://логин:пароль@адрес:порт — домашний (residential) прокси",
   uploadpost: "API-ключ из app.upload-post.com → API Keys",
   telegram: "Токен бота от @BotFather (123456:ABC…)",
+  youtube: "Бесплатный ключ YouTube Data API v3: console.cloud.google.com → APIs → YouTube Data API v3 → Credentials",
+  apify: "Токен из console.apify.com → Settings → API & Integrations (платно, ≈$0.2–0.5 за сбор трендов TikTok)",
 };
 
 function Keys() {
