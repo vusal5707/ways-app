@@ -7,6 +7,7 @@ import clsx from "clsx";
 import { toast } from "sonner";
 import { api, usd, type BudgetSummary, type KeyInfo, type ModelSummary, type StopState, type UpProfiles } from "../lib/api";
 import { StopButton } from "../components/Layout";
+import { ModelPicker } from "../components/ModelPicker";
 import { PageHeader, Progress, SkeletonRows, StatTile, stagger } from "../components/ui";
 
 const TABS = [
@@ -174,20 +175,6 @@ function Keys() {
 type TaskConf = { provider: string; model: string; fallback_provider: string; fallback_model: string };
 const PROVIDERS = [{ id: "anthropic", label: "Claude" }, { id: "openai", label: "GPT" }, { id: "gemini", label: "Gemini" }];
 
-function ModelSelect({ provider, value, onChange }: { provider: string; value: string; onChange: (v: string) => void }) {
-  const list = useQuery({
-    queryKey: ["provider-models", provider], enabled: !!provider, retry: false, staleTime: 300_000,
-    queryFn: () => api<string[]>(`/api/admin/llm/${provider}/models`),
-  });
-  return (
-    <>
-      <input className="input" list={`models-${provider}`} value={value} placeholder={list.isError ? "сначала добавьте ключ" : "модель"}
-             onChange={(e) => onChange(e.target.value)} />
-      <datalist id={`models-${provider}`}>{list.data?.map((m) => <option key={m} value={m} />)}</datalist>
-    </>
-  );
-}
-
 function Ai() {
   const qc = useQueryClient();
   const data = useQuery({ queryKey: ["llm"], queryFn: () => api<{ tasks: Record<string, string>; settings: Record<string, TaskConf> }>("/api/admin/llm") });
@@ -204,11 +191,11 @@ function Ai() {
     onSuccess: (r) => toast.success(`Ответ: ${r.text.slice(0, 200)}`), onError: err,
   });
   if (!data.data) return <Loading />;
-  const set = (task: string, patch: Partial<TaskConf>) => setConf({ ...conf, [task]: { ...conf[task], ...patch } });
+  const set = (task: string, patch: Partial<TaskConf>) => setConf((prev) => ({ ...prev, [task]: { ...prev[task], ...patch } }));
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted">Для каждой задачи выберите ИИ и запасной вариант — он сработает, если основной недоступен.</p>
+      <p className="text-sm text-muted">Для каждой задачи выберите ИИ и модель. Отметка «Рекомендуем» — лучший выбор для этой задачи. Запасной вариант сработает, если основной недоступен.</p>
       {Object.entries(data.data.tasks).map(([task, title]) => {
         const c = conf[task];
         if (!c) return null;
@@ -220,20 +207,20 @@ function Ai() {
                 <span className="label">Основной</span>
                 <div className="mb-2 flex gap-1.5">
                   {PROVIDERS.map((p) => (
-                    <button key={p.id} className={clsx("chip", c.provider === p.id && "chip-on")} onClick={() => set(task, { provider: p.id })}>{p.label}</button>
+                    <button key={p.id} className={clsx("chip", c.provider === p.id && "chip-on")} onClick={() => c.provider !== p.id && set(task, { provider: p.id, model: "" })}>{p.label}</button>
                   ))}
                 </div>
-                <ModelSelect provider={c.provider} value={c.model} onChange={(model) => set(task, { model })} />
+                <ModelPicker provider={c.provider} task={task} value={c.model} onChange={(model) => set(task, { model })} />
               </div>
               <div>
                 <span className="label">Запасной</span>
                 <div className="mb-2 flex gap-1.5">
                   <button className={clsx("chip", !c.fallback_provider && "chip-on")} onClick={() => set(task, { fallback_provider: "", fallback_model: "" })}>Нет</button>
                   {PROVIDERS.map((p) => (
-                    <button key={p.id} className={clsx("chip", c.fallback_provider === p.id && "chip-on")} onClick={() => set(task, { fallback_provider: p.id })}>{p.label}</button>
+                    <button key={p.id} className={clsx("chip", c.fallback_provider === p.id && "chip-on")} onClick={() => c.fallback_provider !== p.id && set(task, { fallback_provider: p.id, fallback_model: "" })}>{p.label}</button>
                   ))}
                 </div>
-                {c.fallback_provider && <ModelSelect provider={c.fallback_provider} value={c.fallback_model} onChange={(m) => set(task, { fallback_model: m })} />}
+                {c.fallback_provider && <ModelPicker provider={c.fallback_provider} task={task} value={c.fallback_model} onChange={(m) => set(task, { fallback_model: m })} />}
               </div>
             </div>
           </div>
@@ -248,8 +235,8 @@ function Ai() {
             <button key={p.id} className={clsx("chip", test.provider === p.id && "chip-on")} onClick={() => setTest({ provider: p.id, model: "" })}>{p.label}</button>
           ))}
         </div>
-        <div className="flex gap-2">
-          <ModelSelect provider={test.provider} value={test.model} onChange={(model) => setTest({ ...test, model })} />
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+          <div className="min-w-0 flex-1"><ModelPicker provider={test.provider} value={test.model} onChange={(model) => setTest({ ...test, model })} /></div>
           <button className="btn btn-ghost" disabled={!test.model || runTest.isPending} onClick={() => runTest.mutate()}>
             {runTest.isPending ? <Loader2 size={14} className="animate-spin" /> : null} Отправить тест
           </button>
