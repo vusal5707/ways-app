@@ -1,73 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, ChevronDown, Layers, Lightbulb, Loader2, RotateCcw, Save, Search, SlidersHorizontal, Sparkles, Tag, Wand2, X } from "lucide-react";
+import { ArrowUp, Layers, Lightbulb, Loader2, RotateCcw, Save, SlidersHorizontal, Sparkles, Tag, Wand2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import clsx from "clsx";
 import { toast } from "sonner";
 import { Link } from "react-router-dom";
 import { ACTIVE, api, usd, type Generation, type Me, type ModelFull, type ModelSummary } from "../lib/api";
-import SchemaForm, { Field, QUICK, label, type Values } from "../components/SchemaForm";
+import { GenModelOptions, GenModelPicker } from "../components/GenModelPicker";
+import { groupFamilies, pickVariant } from "../lib/genModels";
+import SchemaForm, { Field, QUICK, isMediaField, label, type Values } from "../components/SchemaForm";
 import GenCard from "../components/GenCard";
 import { EmptyState, Skeleton, Logo } from "../components/ui";
 
 type Preset = { id: number; name: string; endpoint_id: string; params: Values };
-
-function ModelPicker({ models, value, onChange }: { models: ModelSummary[]; value: string; onChange: (id: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const [q, setQ] = useState("");
-  const [cat, setCat] = useState<"video" | "image">("video");
-  const current = models.find((m) => m.endpoint_id === value);
-  const filtered = models.filter((m) => m.category === cat &&
-    (m.title + m.family_name + m.endpoint_id).toLowerCase().includes(q.toLowerCase()));
-  const groups = filtered.reduce<Record<string, ModelSummary[]>>((acc, m) => {
-    (acc[m.family_name || m.family] ??= []).push(m);
-    return acc;
-  }, {});
-
-  return (
-    <div className="relative">
-      <button type="button" className="chip chip-on" onClick={() => setOpen(!open)}>
-        <Layers size={13} /> {current ? current.title : "Выберите модель"}
-        <ChevronDown size={14} className={clsx("transition-transform", open && "rotate-180")} />
-      </button>
-      <AnimatePresence>
-      {open && (
-        <motion.div initial={{ opacity: 0, y: -6, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: -6, scale: 0.98 }} transition={{ duration: 0.18 }}
-                    className="card absolute left-0 top-10 z-40 max-h-[70vh] w-[min(92vw,480px)] origin-top-left overflow-hidden !shadow-2xl">
-          <div className="flex items-center gap-2 border-b border-line p-3">
-            <Search size={16} className="text-muted" />
-            <input autoFocus className="flex-1 bg-transparent text-sm outline-none" placeholder="Поиск модели"
-                   value={q} onChange={(e) => setQ(e.target.value)} />
-            <button className={clsx("chip", cat === "video" && "chip-on")} onClick={() => setCat("video")}>Видео</button>
-            <button className={clsx("chip", cat === "image" && "chip-on")} onClick={() => setCat("image")}>Картинки</button>
-            <button onClick={() => setOpen(false)} className="text-muted"><X size={16} /></button>
-          </div>
-          <div className="max-h-[55vh] overflow-y-auto p-2">
-            {Object.entries(groups).map(([family, items]) => (
-              <div key={family} className="mb-2">
-                <div className="px-2 py-1 text-xs font-medium text-muted">{family}</div>
-                {items.map((m) => (
-                  <button key={m.endpoint_id}
-                          className={clsx("block w-full rounded-lg px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2",
-                            m.endpoint_id === value && "bg-accent/15 text-accent-strong")}
-                          onClick={() => { onChange(m.endpoint_id); setOpen(false); }}>
-                    <div>{m.title.replace(`${family} — `, "")}</div>
-                    <div className="text-xs text-muted">
-                      {m.price_per_second !== null ? `${usd(m.price_per_second)}/с` : m.price_per_run !== null ? `${usd(m.price_per_run)} за запуск` : "цена не задана"}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            ))}
-            {!filtered.length && <div className="p-4 text-sm text-muted">Ничего не найдено</div>}
-          </div>
-        </motion.div>
-      )}
-      </AnimatePresence>
-    </div>
-  );
-}
 
 export default function Create({ me }: { me: Me }) {
   const qc = useQueryClient();
@@ -80,9 +25,14 @@ export default function Create({ me }: { me: Me }) {
   const [variants, setVariants] = useState(1);
   const [aiLabel, setAiLabel] = useState(me.prefs.ai_label);
   const [presetName, setPresetName] = useState("");
+  const [startImage, setStartImage] = useState("");
 
   useEffect(() => {
-    if (!endpoint && models.data?.length) setEndpoint(models.data.find((m) => m.category === "video")?.endpoint_id ?? models.data[0].endpoint_id);
+    // по умолчанию — рекомендуемая видеомодель в оптимальном качестве
+    if (models.data?.length && !models.data.some((m) => m.endpoint_id === endpoint)) {
+      const fam = groupFamilies(models.data).find((f) => f.category === "video") ?? groupFamilies(models.data)[0];
+      setEndpoint(pickVariant(fam, {}).m.endpoint_id);
+    }
   }, [models.data, endpoint]);
   useEffect(() => { if (endpoint) localStorage.setItem("ways:model", endpoint); }, [endpoint]);
 
@@ -93,7 +43,14 @@ export default function Create({ me }: { me: Me }) {
   const schema = model.data?.input_schema ?? {};
   const props = schema.properties ?? {};
   const hasPrompt = "prompt" in props || !Object.keys(props).length;
-  const params = useMemo(() => ({ ...values, ...(hasPrompt && prompt ? { prompt } : {}) }), [values, prompt, hasPrompt]);
+  // поле «первый кадр» заполняется из кнопки «Добавить кадр» в строке модели
+  const imageField = model.data?.category === "video" ? Object.keys(props).find((n) => isMediaField(n, props[n]) &&
+    /image|frame/i.test(n) && !/urls$|end|last|tail|mask|ref/i.test(n)) : undefined;
+  const params = useMemo(() => ({
+    ...values,
+    ...(hasPrompt && prompt ? { prompt } : {}),
+    ...(imageField && startImage ? { [imageField]: startImage } : {}),
+  }), [values, prompt, hasPrompt, imageField, startImage]);
 
   const estimate = useQuery({
     queryKey: ["estimate", endpoint, params], enabled: !!endpoint,
@@ -147,6 +104,11 @@ export default function Create({ me }: { me: Me }) {
     setPresetName("");
   }
 
+  // смена качества или режима внутри той же модели — настройки сохраняем
+  function changeVariant(id: string) {
+    setEndpoint(id);
+  }
+
   if (models.isSuccess && !models.data.length) {
     return (
       <div className="mx-auto max-w-lg">
@@ -158,7 +120,9 @@ export default function Create({ me }: { me: Me }) {
     );
   }
 
-  const quick = QUICK.filter((n) => n in props);
+  // обязательные файлы (видео-образец, референсы) показываем сразу в поле ввода
+  const requiredMedia = (schema.required ?? []).filter((n) => n in props && n !== imageField && isMediaField(n, props[n]));
+  const quick = [...QUICK.filter((n) => n in props), ...requiredMedia];
   const est = estimate.data;
   const canSend = !!endpoint && !generate.isPending && (!hasPrompt || !!prompt.trim());
 
@@ -174,7 +138,13 @@ export default function Create({ me }: { me: Me }) {
         {/* поле ввода в стиле чата */}
         <div className="card composer relative !rounded-3xl p-3 md:p-4">
           <div className="mb-2 flex flex-wrap items-center gap-2">
-            {models.data ? <ModelPicker models={models.data} value={endpoint} onChange={changeModel} /> : <Skeleton className="h-7 w-40 !rounded-full" />}
+            {models.data ? (
+              <>
+                <GenModelPicker models={models.data} value={endpoint} onChange={changeModel} hasImage={!!startImage} />
+                <GenModelOptions models={models.data} value={endpoint} onChange={changeVariant}
+                                 startImage={startImage} onStartImage={setStartImage} />
+              </>
+            ) : <Skeleton className="h-7 w-40 !rounded-full" />}
             {presets.data?.filter((p) => p.endpoint_id === endpoint || !endpoint).slice(0, 6).map((p) => (
               <button key={p.id} className={clsx("chip", presetName === p.name && "chip-on")} onClick={() => applyPreset(p)}>
                 <Tag size={12} /> {p.name}
@@ -227,7 +197,7 @@ export default function Create({ me }: { me: Me }) {
             </button>
             <div className="ml-auto flex items-center gap-3">
             <div className="text-right text-sm tabular-nums">
-              {est && (est.price_known ? <span>≈ {usd(est.cost * variants)}</span> : <span className="text-xs text-muted">цена не задана</span>)}
+              {est?.price_known && <span>≈ {usd(est.cost * variants)}</span>}
               {est?.budget_error && <div className="text-xs text-danger">{est.budget_error}</div>}
             </div>
             <span className="kbd hidden md:inline">Ctrl ↵</span>
@@ -250,7 +220,7 @@ export default function Create({ me }: { me: Me }) {
                   <div className="text-sm font-medium">Все параметры модели</div>
                   <button className="btn btn-quiet btn-icon" onClick={() => setAdvanced(false)}><X size={16} /></button>
                 </div>
-                {model.data ? <SchemaForm schema={schema} values={values} onChange={setValues} skip={["prompt", ...quick]} />
+                {model.data ? <SchemaForm schema={schema} values={values} onChange={setValues} skip={["prompt", ...quick, ...(imageField ? [imageField] : [])]} />
                   : <div className="space-y-3"><Skeleton className="h-10" /><Skeleton className="h-10" /></div>}
                 {!!model.data?.usage_notes.length && (
                   <details className="text-xs text-muted">
