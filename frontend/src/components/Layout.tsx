@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { motion } from "motion/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Film, Home, LayoutGrid, Link2, LogOut, Moon, OctagonX, Play, Plus, Scissors, Send, Settings, Shield, Sparkles, Sun, UserRound, Workflow, type LucideIcon } from "lucide-react";
+import { Film, Home, LayoutGrid, Palette, Link2, LogOut, Moon, OctagonX, Play, Plus, Scissors, Send, Settings, Shield, Sparkles, Sun, UserRound, Workflow, type LucideIcon } from "lucide-react";
 import clsx from "clsx";
 import { toast } from "sonner";
 import { api, usd, type BudgetSummary, type Me, type StopState } from "../lib/api";
@@ -59,6 +59,7 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
   { title: "Контент", items: [
     { to: "/library", label: "Библиотека", icon: Film },
     { to: "/publications", label: "Публикации", icon: Send },
+    { to: "/style", label: "Мой стиль", icon: Palette },
   ] },
 ];
 const SETTINGS: NavItem = { to: "/settings", label: "Настройки", icon: Settings };
@@ -147,7 +148,7 @@ function BudgetPill({ b }: { b: BudgetSummary }) {
 }
 
 // пункты, которые на телефоне живут на странице «Меню»
-const MENU_PATHS = new Set(["/tools", "/link-video", "/ugc", "/clips", "/scenarios", "/settings", "/admin"]);
+const MENU_PATHS = new Set(["/tools", "/link-video", "/ugc", "/clips", "/scenarios", "/style", "/settings", "/admin"]);
 
 export default function Layout({ me }: { me: Me }) {
   const navigate = useNavigate();

@@ -15,6 +15,7 @@ from . import budget, media_tools
 from .jobs import JobError
 from .models import CatalogModel, Generation, SpendEntry
 from .storage import get_storage
+from .style import logo_filter
 
 TTS_MODEL = "gpt-4o-mini-tts"
 TTS_PRICE_PER_1K_CHARS = Decimal("0.015")
@@ -177,23 +178,32 @@ async def concat(parts: list[Path], out: Path) -> Path:
 
 
 async def finish(video: Path, out: Path, voice: Path | None = None, subtitles: Path | None = None,
-                 voice_volume: float = 1.0, scene_volume: float = 0.15) -> Path:
+                 voice_volume: float = 1.0, scene_volume: float = 0.15, style=None) -> Path:
     """Готовый ролик: видео + озвучка (звук сцен приглушён) + субтитры. С озвучкой длина ролика = длина
-    озвучки: лишнее видео обрезается, а если видео короче — последний кадр держится до конца фразы."""
+    озвучки: лишнее видео обрезается, а если видео короче — последний кадр держится до конца фразы.
+    style — фирменный стиль (app/style.py): логотип поверх кадра, если он включён для роликов студии."""
     info = await media_tools.probe(video)
     length = info.duration
     if voice is not None:
         length = await media_tools.probe_audio(voice) + 0.6
     pad = max(0.0, length - info.duration)
     vf = f"[0:v]tpad=stop_mode=clone:stop_duration={pad:.3f}" if pad > 0.05 else "[0:v]null"
-    if subtitles is not None:
-        path = str(subtitles).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
-        vf += f",ass='{path}'"
-    vf += "[v]"
+    vf += "[vp]"
+    last = "vp"
     args = ["ffmpeg", "-y", "-v", "error", "-i", str(video)]
+    voice_in = 1
+    logo = style.logo_path("studio") if style is not None else None
+    if logo is not None:
+        args += ["-i", str(logo)]
+        vf += ";" + logo_filter(style.config, last, 1, "vl", media_tools.W, media_tools.H)
+        last, voice_in = "vl", 2
+    if subtitles is not None:
+        vf += f";[{last}]{media_tools.ass_filter(subtitles)}[vs]"
+        last = "vs"
+    vf += f";[{last}]null[v]"
     if voice is not None:
         args += ["-i", str(voice)]
-        af = (f"[0:a]volume={scene_volume},apad[a0];[1:a]volume={voice_volume},apad[a1];"
+        af = (f"[0:a]volume={scene_volume},apad[a0];[{voice_in}:a]volume={voice_volume},apad[a1];"
               f"[a0][a1]amix=inputs=2:duration=first:normalize=0[a]")
     else:
         af = "[0:a]apad[a]"

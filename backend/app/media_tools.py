@@ -97,38 +97,58 @@ def group_words(words: list[dict], max_words: int = 3, max_gap: float = 0.6, max
     return groups
 
 
-def build_ass(words: list[dict], offset: float, length: float, uppercase: bool = True) -> str:
-    """Субтитры ASS: фраза по центру ниже середины кадра, текущее слово подсвечено жёлтым.
+DEFAULT_SUBTITLES = {
+    "font": FONT, "size": 84, "bold": True, "uppercase": True, "color": "#FFFFFF", "highlight": "#FFE500",
+    "highlight_mode": "color", "outline_color": "#000000", "outline": 6, "shadow": 2, "box": False,
+    "box_color": "#000000", "box_opacity": 60, "position": "bottom", "offset": 27, "words": 3,
+}
+
+
+def build_ass(words: list[dict], offset: float, length: float, uppercase: bool | None = None,
+              style: dict | None = None) -> str:
+    """Субтитры ASS: короткие фразы, текущее слово подсвечено. style — раздел subtitles фирменного стиля
+    (app/style.py); без него — белый текст с жёлтой подсветкой ниже середины кадра.
     words — слова всего видео; берутся те, что попали в отрезок [offset, offset+length]."""
+    from .style import ass_style_line, word_markup  # style импортирует media_tools
+
+    sub = style or DEFAULT_SUBTITLES
+    upper = sub["uppercase"] if uppercase is None else uppercase
     inside = [w for w in words if w["end"] > offset and w["start"] < offset + length and w["word"].strip()]
     clip = [{"word": w["word"].strip(), "start": max(0.0, w["start"] - offset),
              "end": min(length, w["end"] - offset)} for w in inside]
     lines = [
-        "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}", "WrapStyle: 0", "",
+        "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}", "WrapStyle: 0",
+        "ScaledBorderAndShadow: yes", "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
         "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
         "MarginR, MarginV, Encoding",
-        f"Style: Main,{FONT},84,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,2,2,80,80,520,1",
+        ass_style_line(sub, W, H),
         "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
-    for group in group_words(clip):
-        texts = [_escape(w["word"].upper() if uppercase else w["word"]) for w in group]
+    for group in group_words(clip, max_words=int(sub["words"])):
+        texts = [_escape(w["word"].upper() if upper else w["word"]) for w in group]
         group_end = group[-1]["end"]
         for i, w in enumerate(group):
             start = w["start"]
             end = group[i + 1]["start"] if i + 1 < len(group) else group_end
             if end <= start:
                 end = start + 0.05
-            body = " ".join(f"{{\\c&H0000E5FF&}}{t}{{\\c&H00FFFFFF&}}" if j == i else t for j, t in enumerate(texts))
+            body = " ".join(word_markup(t, sub, j == i) for j, t in enumerate(texts))
             lines.append(f"Dialogue: 0,{_ts(start)},{_ts(end)},Main,,0,0,0,,{body}")
     return "\n".join(lines) + "\n"
 
 
+def ass_filter(path: Path) -> str:
+    escaped = str(path).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+    return f"ass='{escaped}'"
+
+
 # ------------------------------------------------------------------ нарезка
 
-def video_filter(layout: str, subtitles: Path | None) -> str:
-    """crop — заполнить кадр 9:16 по центру; blur — целиком по ширине на размытом фоне; original — как есть."""
+def video_filter(layout: str, subtitles: Path | None, logo_config: dict | None = None) -> str:
+    """crop — заполнить кадр 9:16 по центру; blur — целиком по ширине на размытом фоне; original — как есть.
+    logo_config — фирменный стиль, логотип приходит вторым входом (1:v)."""
     if layout == "original":
         chain = "[0:v]scale='min(1920,iw)':-2[v0]"
         last = "v0"
@@ -139,18 +159,26 @@ def video_filter(layout: str, subtitles: Path | None) -> str:
     else:
         chain = f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}[v0]"
         last = "v0"
+    if logo_config is not None and layout != "original":
+        from .style import logo_filter
+        chain += ";" + logo_filter(logo_config, last, 1, "vl", W, H)
+        last = "vl"
     if subtitles is not None:
-        path = str(subtitles).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
-        chain += f";[{last}]ass='{path}'[v1]"
+        chain += f";[{last}]{ass_filter(subtitles)}[v1]"
         last = "v1"
     chain += f";[{last}]format=yuv420p[vout]"
     return chain
 
 
 async def cut(src: Path, out: Path, start: float, length: float, layout: str = "crop",
-              subtitles: Path | None = None, has_audio: bool = True) -> Path:
-    args = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", str(src),
-            "-filter_complex", video_filter(layout, subtitles), "-map", "[vout]"]
+              subtitles: Path | None = None, has_audio: bool = True,
+              logo: Path | None = None, logo_config: dict | None = None) -> Path:
+    use_logo = logo is not None and logo_config is not None and layout != "original"
+    args = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", str(src)]
+    if use_logo:
+        args += ["-i", str(logo)]
+    args += ["-filter_complex", video_filter(layout, subtitles, logo_config if use_logo else None),
+             "-map", "[vout]"]
     if has_audio:
         args += ["-map", "0:a:0?", "-c:a", "aac", "-b:a", "128k"]
     args += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-r", "30", "-movflags", "+faststart",

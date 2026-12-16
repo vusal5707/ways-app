@@ -1,6 +1,6 @@
 /* Студия: ролики-задачи из нескольких шагов. На телефоне это ещё и «Меню»: здесь же настройки, админка, тема и выход. */
 import { Link } from "react-router-dom";
-import { ChevronRight, Link2, LogOut, Moon, Scissors, Settings, Shield, Sun, UserRound, Workflow, type LucideIcon } from "lucide-react";
+import { ChevronRight, Link2, LogOut, Moon, Palette, Scissors, Settings, Shield, Sun, UserRound, Workflow, type LucideIcon } from "lucide-react";
 import type { Me } from "../lib/api";
 import { useLogout, useThemeToggle } from "../components/Layout";
 import { PageHeader, stagger } from "../components/ui";
@@ -44,7 +44,8 @@ export default function Tools({ me }: { me: Me }) {
       {/* на компьютере это есть в боковом меню */}
       <div className="space-y-3 md:hidden">
         <h2 className="text-sm font-medium text-muted">Аккаунт</h2>
-        <Row i={4} icon={Settings} to="/settings" title="Настройки" text="Профиль, стиль, публикация, Telegram" />
+        <Row i={4} icon={Palette} to="/style" title="Мой стиль" text="Логотип, цвета бренда, субтитры" />
+        <Row i={4} icon={Settings} to="/settings" title="Настройки" text="Профиль, публикация, Telegram" />
         {me.role === "owner" && <Row i={5} icon={Shield} to="/admin" title="Админка" text="Ключи, бюджет, модели, обновление" />}
         <Row i={6} icon={dark ? Sun : Moon} onClick={toggleTheme} title={dark ? "Светлая тема" : "Тёмная тема"} />
         <Row i={7} icon={LogOut} onClick={logout} title="Выйти" text={me.email} />

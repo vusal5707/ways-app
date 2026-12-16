@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import math
 
-from . import llm, media_tools, production, transcribe
+from . import llm, media_tools, production, style, transcribe
 from .clips import parse_json
 from .jobs import Context, JobError
 from .link_video import _images
@@ -161,6 +161,7 @@ async def run(ctx: Context) -> int | None:
     parts = [await production.normalize(production.scene_file(g), work / f"part-{i}.mp4", keep_audio=True)
              for i, g in enumerate(gens)]
     joined = await production.concat(parts, work / "joined.mp4")
+    brand = await style.load(ctx.session, ctx.job.user_id, opts.get("style_id"))
     subs = None
     if opts.get("subtitles", True):
         key = await get_key(ctx.session, "openai")
@@ -181,8 +182,8 @@ async def run(ctx: Context) -> int | None:
                 await ctx.update()
             if words:
                 subs = work / "subs.ass"
-                subs.write_text(media_tools.build_ass(words, 0, (await media_tools.probe(joined)).duration),
-                                encoding="utf-8")
+                length = (await media_tools.probe(joined)).duration
+                subs.write_text(media_tools.build_ass(words, 0, length, style=brand.subtitles), encoding="utf-8")
     final = Generation(user_id=ctx.job.user_id, endpoint_id=ENDPOINT, model_title="UGC-реклама", category="video",
                        prompt=script["title"], status="completed", ai_label=bool(opts.get("ai_label", True)),
                        job_id=ctx.job.id, run_id=ctx.job.run_id, params={"caption": script["caption"], "url": opts.get("url") or "",
@@ -192,7 +193,7 @@ async def run(ctx: Context) -> int | None:
     key = f"generations/{ctx.job.user_id}/{final.id}-0.mp4"
     out = get_storage().path(key)
     out.parent.mkdir(parents=True, exist_ok=True)
-    await production.finish(joined, out, None, subs)
+    await production.finish(joined, out, None, subs, style=brand)
     final.files = [{"key": key, "kind": "video"}]
     final.finished_at = now()
     ctx.job.result = {"video": final.id, "caption": script["caption"], "title": script["title"],
