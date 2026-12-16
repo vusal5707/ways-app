@@ -220,6 +220,8 @@ class PubIn(BaseModel):
     approval: bool | None = None
     when: Literal["now", "slot", "at"] | None = None
     scheduled_at: datetime | None = None
+    # свой формат ролика для отдельных сетей: {"youtube": id ролика 16:9}. Только форматы того же ролика.
+    formats: dict[str, str] = Field(default_factory=dict)
 
 
 def _clean_platforms(items: list[str] | None) -> list[str] | None:
@@ -256,15 +258,48 @@ async def create_publication(data: PubIn, user: User = Depends(current_user),
     if data.when == "at" and not data.scheduled_at:
         raise HTTPException(400, "Укажите время публикации")
     conf = publishing.publish_settings(user)
-    p = publishing.new_publication(
-        user, gen, conf, profile=data.profile, platforms=_clean_platforms(data.platforms), title=data.title.strip(),
-        caption=data.caption.strip(), hashtags=[h.lstrip("#").strip() for h in data.hashtags if h.strip()],
-        overrides={k: v for k, v in data.overrides.items() if k in uploadpost.PLATFORMS or k == "youtube_title"},
-        options={k: v for k, v in data.options.items() if k in OPTION_KEYS}, ai_label=data.ai_label,
-        approval=data.approval, when=data.when, scheduled_at=_future(data.scheduled_at))
-    session.add(p)
+    platforms = _clean_platforms(data.platforms)
+    # Сети с другим форматом ролика уходят отдельной публикацией: у Upload-Post один файл на запрос
+    groups: dict[str, list[str]] = {gen.id: []}
+    gens = {gen.id: gen}
+    formats = {k: v for k, v in data.formats.items() if v and v != gen.id}
+    if formats:
+        family = await _format_family(session, user, gen)
+        for platform in platforms if platforms is not None else list(conf.get("platforms") or []):
+            target = formats.get(platform, gen.id)
+            if target not in family:
+                raise HTTPException(400, "Выбранный формат не относится к этому ролику")
+            gens[target] = family[target]
+            groups.setdefault(target, []).append(platform)
+        groups = {k: v for k, v in groups.items() if v}
+    created = []
+    for gid, group_platforms in groups.items():
+        p = publishing.new_publication(
+            user, gens[gid], conf, profile=data.profile,
+            platforms=group_platforms if formats else platforms, title=data.title.strip(),
+            caption=data.caption.strip(), hashtags=[h.lstrip("#").strip() for h in data.hashtags if h.strip()],
+            overrides={k: v for k, v in data.overrides.items() if k in uploadpost.PLATFORMS or k == "youtube_title"},
+            options={k: v for k, v in data.options.items() if k in OPTION_KEYS}, ai_label=data.ai_label,
+            approval=data.approval, when=data.when, scheduled_at=_future(data.scheduled_at))
+        session.add(p)
+        created.append(p)
     await session.commit()
-    return await _view(session, p, user)
+    view = await _view(session, created[0], user)
+    view["created"] = len(created)
+    return view
+
+
+async def _format_family(session: AsyncSession, user: User, gen: Generation) -> dict[str, Generation]:
+    """Ролик, его исходник и все готовые форматы — из них можно выбирать файл под каждую сеть."""
+    from .. import reformat
+    from .jobs import family_variants
+    root = gen
+    if gen.endpoint_id == reformat.ENDPOINT and (gen.params or {}).get("source_id"):
+        found = await session.get(Generation, gen.params["source_id"])
+        if found is not None and found.user_id == user.id:
+            root = found
+    items = [root, gen, *await family_variants(session, user.id, root.id)]
+    return {g.id: g for g in items if g.status == "completed" and g.category == "video"}
 
 
 class CaptionIn(BaseModel):

@@ -36,6 +36,22 @@ async def run(*args: str, timeout: float = 3 * 3600) -> str:
     return out.decode(errors="replace")
 
 
+async def run_bytes(*args: str, timeout: float = 600) -> bytes:
+    """Как run(), но возвращает сырой вывод (кадры для анализа)."""
+    proc = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE,
+                                                stderr=asyncio.subprocess.PIPE)
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(), timeout)
+    except (TimeoutError, asyncio.CancelledError):
+        proc.kill()
+        await proc.wait()
+        raise
+    if proc.returncode != 0:
+        tail = err.decode(errors="replace").strip().splitlines()[-3:]
+        raise MediaError(f"{args[0]}: " + " | ".join(tail)[:500])
+    return out
+
+
 @dataclass
 class Probe:
     duration: float
@@ -105,10 +121,11 @@ DEFAULT_SUBTITLES = {
 
 
 def build_ass(words: list[dict], offset: float, length: float, uppercase: bool | None = None,
-              style: dict | None = None) -> str:
+              style: dict | None = None, width: int = W, height: int = H) -> str:
     """Субтитры ASS: короткие фразы, текущее слово подсвечено. style — раздел subtitles фирменного стиля
     (app/style.py); без него — белый текст с жёлтой подсветкой ниже середины кадра.
-    words — слова всего видео; берутся те, что попали в отрезок [offset, offset+length]."""
+    words — слова всего видео; берутся те, что попали в отрезок [offset, offset+length].
+    width/height — размер кадра (по умолчанию вертикаль 1080×1920)."""
     from .style import ass_style_line, word_markup  # style импортирует media_tools
 
     sub = style or DEFAULT_SUBTITLES
@@ -117,13 +134,13 @@ def build_ass(words: list[dict], offset: float, length: float, uppercase: bool |
     clip = [{"word": w["word"].strip(), "start": max(0.0, w["start"] - offset),
              "end": min(length, w["end"] - offset)} for w in inside]
     lines = [
-        "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}", "WrapStyle: 0",
+        "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {width}", f"PlayResY: {height}", "WrapStyle: 0",
         "ScaledBorderAndShadow: yes", "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
         "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
         "MarginR, MarginV, Encoding",
-        ass_style_line(sub, W, H),
+        ass_style_line(sub, width, height),
         "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
     for group in group_words(clip, max_words=int(sub["words"])):

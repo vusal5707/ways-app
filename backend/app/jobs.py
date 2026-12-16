@@ -54,8 +54,8 @@ class Context:
 
 
 def _handlers() -> dict:
-    from . import clips, link_video, ugc
-    return {"clips": clips.run, "link_video": link_video.run, "ugc": ugc.run}
+    from . import clips, link_video, reformat, ugc
+    return {"clips": clips.run, "link_video": link_video.run, "ugc": ugc.run, "reformat": reformat.run}
 
 
 async def reset_interrupted() -> None:
@@ -126,6 +126,8 @@ async def _auto_publish(session: AsyncSession, job: Job) -> None:
     from . import publishing
     if job.run_id:
         return  # задачу запустил сценарий — он и решает, что публиковать
+    if job.kind == "reformat":
+        return  # другой формат уже опубликованного ролика: публикуют вручную, выбирая формат под сеть
     gens = (await session.scalars(select(Generation).where(Generation.job_id == job.id,
                                                            Generation.endpoint_id.startswith("ways/"),
                                                            Generation.status == "completed"))).all()
