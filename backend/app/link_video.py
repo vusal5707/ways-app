@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 
 from . import llm, media_tools, production, scrape, transcribe
+from . import style as brand_style
 from .clips import parse_json
 from .jobs import Context, JobError
 from .models import Generation, now
@@ -195,11 +196,12 @@ async def run(ctx: Context) -> int | None:
     for i, g in enumerate(gens):
         parts.append(await production.normalize(production.scene_file(g), work / f"part-{i}.mp4"))
     joined = await production.concat(parts, work / "joined.mp4")
+    brand = await brand_style.load(ctx.session, ctx.job.user_id, opts.get("style_id"))
     subs = None
     if words:
         subs = work / "subs.ass"
         total = max(await media_tools.probe_audio(voice_path) + 1, (await media_tools.probe(joined)).duration)
-        subs.write_text(media_tools.build_ass(words, 0, total), encoding="utf-8")
+        subs.write_text(media_tools.build_ass(words, 0, total, style=brand.subtitles), encoding="utf-8")
     final = Generation(user_id=ctx.job.user_id, endpoint_id=ENDPOINT, model_title="Видео из ссылки",
                        category="video", prompt=script["title"], status="completed",
                        ai_label=bool(opts.get("ai_label", True)), job_id=ctx.job.id, run_id=ctx.job.run_id,
@@ -209,7 +211,7 @@ async def run(ctx: Context) -> int | None:
     key = f"generations/{ctx.job.user_id}/{final.id}-0.mp4"
     out = get_storage().path(key)
     out.parent.mkdir(parents=True, exist_ok=True)
-    await production.finish(joined, out, voice_path, subs)
+    await production.finish(joined, out, voice_path, subs, style=brand)
     final.files = [{"key": key, "kind": "video"}]
     final.finished_at = now()
     ctx.job.result = {"video": final.id, "caption": script["caption"], "title": script["title"]}

@@ -14,6 +14,7 @@ import LinkVideo from "./pages/LinkVideo";
 import Ugc from "./pages/Ugc";
 import Tools from "./pages/Tools";
 import Settings from "./pages/Settings";
+import StylePage from "./pages/Style";
 import Publications from "./pages/Publications";
 import Scenarios from "./pages/Scenarios";
 import ScenarioEdit from "./pages/ScenarioEdit";
@@ -67,6 +68,7 @@ export default function App() {
           <Route path="publications" element={<Publications />} />
           <Route path="scenarios" element={<Scenarios />} />
           <Route path="scenarios/:id" element={<ScenarioEdit />} />
+          <Route path="style" element={<StylePage />} />
           <Route path="settings" element={<Settings me={me.data} />} />
           {owner && <Route path="admin/*" element={<Admin />} />}
           <Route path="*" element={<Navigate to="/" replace />} />

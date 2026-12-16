@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, or_, select
 
-from . import bot, catalog, db, higgsfield, jobs, publishing, scenarios
+from . import bot, catalog, db, higgsfield, jobs, publishing, scenarios, style
 from .config import settings
 from .models import CatalogModel, Generation, SpendEntry, User, now
 from .storage import get_storage
@@ -70,11 +70,37 @@ async def finish(session, g: Generation, data: dict) -> None:
         key = f"generations/{g.user_id}/{g.id}-{index}{ext}"
         await storage.download(url, key)
         files.append({"key": key, "kind": kind})
+    if g.job_id is None:  # сцены задач студии не трогаем: логотип ставится на готовый ролик
+        files = await apply_style(session, g, files)
     g.files = files
     g.status, g.finished_at, g.error = "completed", now(), "" if files else "Higgsfield не вернул файлов"
     g.cost = g.estimated_cost
     session.add(SpendEntry(user_id=g.user_id, service="higgsfield", model=g.endpoint_id, amount=g.cost,
                            generation_id=g.id, note=g.model_title))
+
+
+async def apply_style(session, g: Generation, files: list[dict]) -> list[dict]:
+    """Логотип из фирменного стиля поверх видео. Брендированный файл идёт первым (его видно в библиотеке
+    и его публикуем), исходник остаётся рядом с kind=original. Сбой ffmpeg не губит генерацию."""
+    brand = await style.load(session, g.user_id)
+    if brand.logo_path("generations") is None:
+        return files
+    storage = get_storage()
+    out: list[dict] = []
+    for f in files:
+        if f["kind"] != "video":
+            out.append(f)
+            continue
+        src = storage.path(f["key"])
+        key = f["key"].rsplit(".", 1)[0] + "-brand.mp4"
+        try:
+            if await style.brand_video(src, storage.path(key), brand):
+                out += [{"key": key, "kind": "video"}, {"key": f["key"], "kind": "original"}]
+                continue
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Логотип на %s не наложен: %s", g.id, exc)
+        out.append(f)
+    return out
 
 
 async def poll_one(session, g: Generation, key: str) -> None:

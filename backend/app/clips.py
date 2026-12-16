@@ -9,7 +9,7 @@ import re
 from decimal import Decimal
 from pathlib import Path
 
-from . import budget, llm, media_tools, transcribe, ytdl
+from . import budget, llm, media_tools, style, transcribe, ytdl
 from .jobs import Context, JobError
 from .models import Generation, SpendEntry, now
 from .storage import get_storage
@@ -203,6 +203,8 @@ async def run(ctx: Context) -> None:
     layout = opts.get("layout") if opts.get("layout") in LAYOUTS else "crop"
     rendered: list[str] = list((job.state or {}).get("rendered") or [])
     ai_label = bool(opts.get("ai_label", False))
+    brand = await style.load(ctx.session, job.user_id, opts.get("style_id"))
+    logo = brand.logo_path("studio")
     for index, clip in enumerate(highlights):
         if index < len(rendered):
             continue
@@ -211,7 +213,8 @@ async def run(ctx: Context) -> None:
         subs = None
         if opts.get("subtitles", True):
             subs = ctx.workdir / f"clip-{index}.ass"
-            subs.write_text(media_tools.build_ass(transcript["words"], clip["start"], length), encoding="utf-8")
+            subs.write_text(media_tools.build_ass(transcript["words"], clip["start"], length,
+                                                   style=brand.subtitles), encoding="utf-8")
         gen = Generation(user_id=job.user_id, endpoint_id=ENDPOINT, model_title="Нарезка", category="video",
                          prompt=(clip["title"] or clip["hook"])[:5000], status="completed", ai_label=ai_label,
                          params={**clip, "source": job.title or opts.get("url") or "файл", "layout": layout},
@@ -220,7 +223,8 @@ async def run(ctx: Context) -> None:
         await ctx.session.flush()
         key = f"generations/{job.user_id}/{gen.id}-0.mp4"
         try:
-            await media_tools.cut(src, storage.path(key), clip["start"], length, layout, subs, info.has_audio)
+            await media_tools.cut(src, storage.path(key), clip["start"], length, layout, subs, info.has_audio,
+                                  logo=logo, logo_config=brand.config)
         except media_tools.MediaError as exc:
             await ctx.session.rollback()
             raise JobError(f"ffmpeg: {exc}") from exc

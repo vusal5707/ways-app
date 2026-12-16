@@ -30,7 +30,7 @@ def test_build_ass_highlights_current_word():
     text = media_tools.build_ass(WORDS, offset=1.0, length=2.0)
     events = [line for line in text.splitlines() if line.startswith("Dialogue:")]
     assert events and all("0:00:0" in e for e in events)
-    assert "ТЕСТ" in text and "\\c&H0000E5FF&" in text
+    assert "ТЕСТ" in text and "\\c&H00E5FF&" in text
     groups = media_tools.group_words(WORDS)
     assert all(len(g) <= 3 for g in groups)
     # конец предложения начинает новую фразу

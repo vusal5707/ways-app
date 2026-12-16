@@ -268,3 +268,10 @@ input[type="range"] { accent-color: var(--color-accent); width: 100%; }
 .flow-handle.flow-yes { border-color: #22c55e !important; }
 .flow-handle.flow-no { border-color: #f43f5e !important; }
 .flow-handle:hover { background: var(--color-accent) !important; }
+
+/* шахматка под логотипом — видно прозрачный фон */
+.checker {
+  background-color: var(--surface-2);
+  background-image: conic-gradient(var(--surface-3) 25%, transparent 0 50%, var(--surface-3) 0 75%, transparent 0);
+  background-size: 16px 16px;
+}

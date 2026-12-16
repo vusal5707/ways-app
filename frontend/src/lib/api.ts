@@ -75,7 +75,7 @@ export type JsonSchema = {
 
 export type ModelFull = ModelSummary & { input_schema: JsonSchema; usage_notes: string[] };
 
-export type GenFile = { key: string; kind: "video" | "image" | "audio"; url: string };
+export type GenFile = { key: string; kind: "video" | "image" | "audio" | "original"; url: string };
 export type Generation = {
   id: string;
   endpoint_id: string;
@@ -275,3 +275,19 @@ export const RUN_COLOR: Record<ScRunStatus, string> = {
   queued: "bg-zinc-400", running: "bg-sky-400 dot-live", waiting: "bg-sky-400 dot-live", completed: "bg-ok",
   skipped: "bg-zinc-500", failed: "bg-danger", canceled: "bg-zinc-500",
 };
+
+export type LogoPosition = "top-left" | "top-center" | "top-right" | "center-left" | "center" | "center-right"
+  | "bottom-left" | "bottom-center" | "bottom-right";
+export type StyleConfig = {
+  colors: { primary: string; accent: string; text: string };
+  logo: { key: string; position: LogoPosition; size: number; opacity: number; margin: number;
+          on_generations: boolean; on_studio: boolean };
+  subtitles: {
+    font: string; size: number; bold: boolean; uppercase: boolean; color: string; highlight: string;
+    highlight_mode: "color" | "scale" | "none"; outline_color: string; outline: number; shadow: number;
+    box: boolean; box_color: string; box_opacity: number; position: "top" | "middle" | "bottom";
+    offset: number; words: number;
+  };
+};
+export type BrandStyle = { id: string | null; name: string; config: StyleConfig; logo_url: string | null;
+                           fonts: string[]; defaults: StyleConfig };
