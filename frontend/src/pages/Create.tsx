@@ -4,7 +4,7 @@ import { ArrowUp, ChevronDown, Layers, Lightbulb, Loader2, RotateCcw, Save, Sear
 import { AnimatePresence, motion } from "motion/react";
 import clsx from "clsx";
 import { toast } from "sonner";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { ACTIVE, api, usd, type Generation, type Me, type ModelFull, type ModelSummary } from "../lib/api";
 import SchemaForm, { Field, QUICK, label, type Values } from "../components/SchemaForm";
 import GenCard from "../components/GenCard";
@@ -75,7 +75,10 @@ export default function Create({ me }: { me: Me }) {
   const presets = useQuery({ queryKey: ["presets"], queryFn: () => api<Preset[]>("/api/presets") });
   const [endpoint, setEndpoint] = useState(() => localStorage.getItem("ways:model") ?? "");
   const [values, setValues] = useState<Values>({});
-  const [prompt, setPrompt] = useState("");
+  const [search, setSearch] = useSearchParams();
+  // идея со страницы «Тренды» приходит как ?prompt=
+  const [prompt, setPrompt] = useState(() => search.get("prompt") ?? "");
+  useEffect(() => { if (search.get("prompt")) setSearch({}, { replace: true }); }, [search, setSearch]);
   const [advanced, setAdvanced] = useState(false);
   const [variants, setVariants] = useState(1);
   const [aiLabel, setAiLabel] = useState(me.prefs.ai_label);

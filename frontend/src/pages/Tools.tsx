@@ -1,12 +1,13 @@
 /* Студия: ролики-задачи из нескольких шагов. На телефоне это ещё и «Меню»: здесь же настройки, админка, тема и выход. */
 import { Link } from "react-router-dom";
-import { ChevronRight, Link2, LogOut, Moon, Palette, Scissors, Settings, Shield, Sun, UserRound, Workflow, type LucideIcon } from "lucide-react";
+import { ChevronRight, Flame, Link2, LogOut, Moon, Palette, Scissors, Settings, Shield, Sun, UserRound, Workflow, type LucideIcon } from "lucide-react";
 import type { Me } from "../lib/api";
 import { useLogout, useThemeToggle } from "../components/Layout";
 import { PageHeader, stagger } from "../components/ui";
 
 export const TOOLS = [
   { to: "/scenarios", icon: Workflow, title: "Сценарии и автопилот", text: "Расписание, новость, товар или праздник → ролик → одобрение в Telegram" },
+  { to: "/trends", icon: Flame, title: "Тренды", text: "Что сейчас популярно в Google, YouTube и TikTok → идеи и автопилот" },
   { to: "/link-video", icon: Link2, title: "Видео из ссылки или фото", text: "Ссылка на товар или статью → готовый ролик-обзор с озвучкой" },
   { to: "/ugc", icon: UserRound, title: "UGC-реклама", text: "Герой говорит на камеру телефона и держит ваш товар" },
   { to: "/clips", icon: Scissors, title: "Нарезка длинного видео", text: "YouTube или запись эфира → лучшие моменты в 9:16 с субтитрами" },

@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import production, publishing, scenarios, uploadpost
+from .. import production, publishing, scenarios, trends, uploadpost
 from ..config import settings
 from ..db import get_session
 from ..deps import current_user
@@ -36,7 +36,9 @@ async def meta(user: User = Depends(current_user), session: AsyncSession = Depen
         "presets": [{"id": p.id, "name": p.name, "endpoint_id": p.endpoint_id} for p in presets],
         "timezone": publishing.publish_settings(user).get("timezone") or "UTC",
         "llm_ready": any([await get_key(session, k) for k in ("anthropic", "openai", "gemini")]),
-        "keys": {k: bool(await get_key(session, k)) for k in ("higgsfield", "openai", "telegram", "uploadpost")},
+        "keys": {k: bool(await get_key(session, k)) for k in ("higgsfield", "openai", "telegram", "uploadpost",
+                                                               "youtube", "apify")},
+        "trend_sources": trends.SOURCES, "trend_kinds": trends.KINDS,
     }
 
 
@@ -82,6 +84,15 @@ def clean_trigger(trigger: dict) -> dict:
             raise HTTPException(400, "Адрес RSS-ленты должен начинаться с http:// или https://")
         out["url"] = url[:2000]
         out["check_minutes"] = max(10, min(24 * 60, int(out.get("check_minutes") or 30)))
+        out["max_per_check"] = max(1, min(5, int(out.get("max_per_check") or 1)))
+    elif kind == "trends":
+        out["sources"] = [x for x in out.get("sources") or [] if x in trends.SOURCES]
+        out["kinds"] = [x for x in out.get("kinds") or [] if x in trends.KINDS]
+        out["regions"] = list(dict.fromkeys(str(x).strip().upper()[:2] for x in out.get("regions") or []
+                                            if str(x).strip()))[:10]
+        out["words"] = [str(w).strip()[:100] for w in out.get("words") or [] if str(w).strip()][:50]
+        out["only_new"] = bool(out.get("only_new", True))
+        out["check_minutes"] = max(10, min(24 * 60, int(out.get("check_minutes") or 60)))
         out["max_per_check"] = max(1, min(5, int(out.get("max_per_check") or 1)))
     elif kind == "calendar":
         out["time"] = _hhmm(out.get("time") or "10:00")
@@ -240,6 +251,7 @@ async def patch_scenario(scenario_id: str, data: PatchIn, user: User = Depends(c
         if trigger.get("type") != (sc.trigger or {}).get("type") or trigger.get("url") != (sc.trigger or {}).get("url"):
             state = dict(sc.state or {})
             state.pop("seen", None)
+            state.pop("seen_trends", None)
             state.pop("seeded", None)
             state.pop("last_error", None)
             sc.state = state
@@ -258,7 +270,7 @@ async def patch_scenario(scenario_id: str, data: PatchIn, user: User = Depends(c
         retime = True
     if retime:
         # RSS проверяем сразу после включения, чтобы запомнить уже вышедшие записи
-        if sc.enabled and (sc.trigger or {}).get("type") == "rss":
+        if sc.enabled and (sc.trigger or {}).get("type") in ("rss", "trends"):
             sc.next_run_at = now()
         else:
             scenarios.reschedule(sc)
@@ -332,6 +344,10 @@ async def run_now(scenario_id: str, data: RunIn, user: User = Depends(current_us
     if data.link and not data.link.lower().startswith(("http://", "https://")):
         raise HTTPException(400, "Ссылка должна начинаться с http:// или https://")
     payload = {k: v.strip() for k, v in data.model_dump(exclude={"force"}).items() if v.strip()}
+    if not payload and (sc.trigger or {}).get("type") == "trends":
+        payload = await scenarios.pick_trend(session, sc) or {}
+        if not payload:
+            raise HTTPException(400, "Нет подходящих трендов: соберите их на странице «Тренды» или ослабьте фильтр")
     run = await scenarios.start_run(session, sc, "manual", payload, force=data.force)
     if run is None:
         raise HTTPException(429, "Сегодня лимит запусков этого сценария уже исчерпан")

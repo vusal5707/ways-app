@@ -92,7 +92,7 @@ function summary(step: ScStep, meta: ScMeta, models: Models): string {
   const c = step.config ?? {};
   const model = (id?: string) => (id ? models.all?.find((m) => m.endpoint_id === id)?.title ?? id : "модель не выбрана");
   switch (step.type) {
-    case "idea": return c.topics?.length ? `рубрики: ${c.topics.join(", ")}` : c.brief || "тему выбирает ИИ";
+    case "idea": return (c.use_trends ? "по трендам · " : "") + (c.topics?.length ? `рубрики: ${c.topics.join(", ")}` : c.brief || (c.use_trends ? "тренд выбирает ИИ" : "тему выбирает ИИ"));
     case "condition": return ({ contains: `есть слова: ${(c.words ?? []).join(", ") || "—"}`, not_contains: `нет слов: ${(c.words ?? []).join(", ") || "—"}`,
       ai: `ИИ: ${c.question || "подходит?"}`, weekday: "день недели", budget: `бюджет ≥ $${c.min_usd ?? 1}` } as Record<string, string>)[c.kind ?? "contains"] ?? "";
     case "generate": return c.preset_id ? `пресет: ${meta.presets.find((p) => p.id === c.preset_id)?.name ?? c.preset_id}` : model(c.endpoint_id);

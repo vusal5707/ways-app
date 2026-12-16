@@ -10,7 +10,7 @@ from sqlalchemy import cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.types import Date
 
-from .. import budget, catalog, higgsfield, llm, telegram, updater, uploadpost
+from .. import budget, catalog, higgsfield, llm, telegram, trends, updater, uploadpost
 from ..db import get_session
 from ..deps import current_user, owner
 from ..models import CatalogModel, Generation, Publication, SpendEntry, User, now
@@ -64,6 +64,10 @@ async def check_key(service: str, _: User = Depends(owner), session: AsyncSessio
         ok, message = await uploadpost.check_key(key)
     elif service == "telegram":
         ok, message = await telegram.check_key(key)
+    elif service == "youtube":
+        ok, message = await trends.check_youtube(key)
+    elif service == "apify":
+        ok, message = await trends.check_apify(key)
     else:
         ok, message, models = await llm.check_key(service, key)
     await record_check(session, service, ok, message)

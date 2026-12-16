@@ -264,8 +264,31 @@ export type ScMeta = {
   holidays: { date: string; name: string }[]; platforms: Record<string, string>;
   link_styles: Record<string, string>; ugc_tones: Record<string, string>; voices: string[];
   presets: { id: number; name: string; endpoint_id: string }[]; timezone: string; llm_ready: boolean;
-  keys: Record<string, boolean>;
+  keys: Record<string, boolean>; trend_sources: Record<string, string>; trend_kinds: Record<string, string>;
 };
+
+// ------------------------------------------------------------------ тренды
+export type Trend = {
+  id: string; source: "google" | "youtube" | "tiktok"; kind: "topic" | "video" | "hashtag" | "sound"; region: string;
+  title: string; url: string; text: string; metric: number | null; rank: number; new: boolean;
+  extra: { image?: string; channel?: string; seconds?: number; short?: boolean; stage?: string; posts?: number;
+           hashtags?: string[]; news?: { title: string; url: string }[]; videos?: number; sound?: string };
+  first_seen_at: string | null;
+};
+export type TrendSettings = {
+  enabled: boolean; sources: Record<string, boolean>; regions: Record<string, string[]>;
+  every_hours: Record<string, number>; tiktok_kinds: string[]; tiktok_actor: string; youtube_category: string;
+};
+export type TrendStatus = {
+  sources: Record<string, string>; kinds: Record<string, string>; enabled: Record<string, boolean>;
+  regions: Record<string, string[]>; refreshing: boolean; checked_at: string | null;
+  state: Record<string, { at: string; ok: boolean; message: string; count: number }>;
+  keys: { youtube: boolean; apify: boolean }; settings?: TrendSettings;
+};
+export type TrendIdea = { title: string; prompt: string; caption: string; hashtags: string[] };
+
+export const compact = (n: number | null | undefined) =>
+  n ? new Intl.NumberFormat("ru", { notation: "compact", maximumFractionDigits: 1 }).format(n) : "";
 
 export const RUN_LABEL: Record<ScRunStatus, string> = {
   queued: "В очереди", running: "Идёт", waiting: "Ждёт ролик", completed: "Готово", skipped: "Пропущен",

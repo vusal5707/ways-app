@@ -20,6 +20,8 @@ SERVICES = {
     "download_proxy": "Прокси для скачивания видео",
     "uploadpost": "Upload-Post (публикация)",
     "telegram": "Telegram-бот",
+    "youtube": "YouTube Data API (тренды)",
+    "apify": "Apify (тренды TikTok)",
 }
 
 # Эти «ключи» не проверяются запросом — только сохраняются (проверка будет при скачивании).
