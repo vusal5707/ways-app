@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 
 from . import db
 from .api import admin, auth, jobs, publish, scenarios, studio
+from .api import ss as ss_api
 from .api import style as style_api
 from .api import trends as trends_api
 from .config import settings
@@ -52,6 +53,7 @@ app.include_router(publish.router)
 app.include_router(scenarios.router)
 app.include_router(style_api.router)
 app.include_router(trends_api.router)
+app.include_router(ss_api.router)
 
 
 @app.get("/api/health")

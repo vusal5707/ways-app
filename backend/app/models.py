@@ -265,3 +265,99 @@ class TrendItem(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class SsSearch(Base):
+    """Поиск на ss.lv: разделы, фильтры (см. app/ss_filters.py) и правила уведомлений."""
+    __tablename__ = "ss_searches"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(10), default="other")  # phones | cars | other
+    sections: Mapped[list] = mapped_column(JSON, default=list)
+    filters: Mapped[dict] = mapped_column(JSON, default=dict)
+    mode: Mapped[str] = mapped_column(String(10), default="instant")  # instant | hourly | daily
+    notify_drop: Mapped[bool] = mapped_column(Boolean, default=True)
+    urgent_below: Mapped[int | None] = mapped_column(Integer, nullable=True)  # дешевле — пишем и в тихие часы
+    paused: Mapped[bool] = mapped_column(Boolean, default=False)
+    # разделы, которые ещё не просмотрены: что там уже есть, запоминаем молча и показываем одной сводкой
+    baseline: Mapped[list] = mapped_column(JSON, default=list)
+    announce: Mapped[bool] = mapped_column(Boolean, default=True)  # после первого просмотра прислать сводку
+    digest_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class SsSection(Base):
+    """Раздел ss.lv. Запрашивается один раз на все поиски."""
+    __tablename__ = "ss_sections"
+    path: Mapped[str] = mapped_column(String(300), primary_key=True)
+    polls: Mapped[int] = mapped_column(Integer, default=0)
+    pages: Mapped[int] = mapped_column(Integer, default=1)
+    count: Mapped[int] = mapped_column(Integer, default=0)
+    empty_streak: Mapped[int] = mapped_column(Integer, default=0)
+    errors: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str] = mapped_column(Text, default="")
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+
+
+class SsAd(Base):
+    __tablename__ = "ss_ads"
+    id: Mapped[str] = mapped_column(String(20), primary_key=True)  # номер объявления на ss.lv
+    section: Mapped[str] = mapped_column(String(300), index=True)
+    url: Mapped[str] = mapped_column(String(500))
+    title: Mapped[str] = mapped_column(Text, default="")
+    text: Mapped[str] = mapped_column(Text, default="")  # полное описание, если открывали объявление
+    model: Mapped[str] = mapped_column(String(100), default="")
+    price: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    price_note: Mapped[str] = mapped_column(String(10), default="")  # "" | monthly | none
+    year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    mileage: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    memory: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    engine: Mapped[str] = mapped_column(String(40), default="")
+    fuel: Mapped[str] = mapped_column(String(10), default="")
+    gearbox: Mapped[str] = mapped_column(String(10), default="")
+    condition: Mapped[str] = mapped_column(String(100), default="")
+    city: Mapped[str] = mapped_column(String(100), default="")
+    images: Mapped[list] = mapped_column(JSON, default=list)
+    options: Mapped[dict] = mapped_column(JSON, default=dict)
+    ai: Mapped[dict] = mapped_column(JSON, default=dict)  # разбор ИИ: общий для всех, кто видит объявление
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    detailed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class SsPrice(Base):
+    __tablename__ = "ss_prices"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ad_id: Mapped[str] = mapped_column(ForeignKey("ss_ads.id", ondelete="CASCADE"), index=True)
+    price: Mapped[int] = mapped_column(Integer)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class SsHit(Base):
+    """Объявление подошло поиску. Одна запись на пару, поэтому повторов нет."""
+    __tablename__ = "ss_hits"
+    __table_args__ = (UniqueConstraint("search_id", "ad_id", name="uq_ss_hits_pair"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    search_id: Mapped[int] = mapped_column(ForeignKey("ss_searches.id", ondelete="CASCADE"), index=True)
+    ad_id: Mapped[str] = mapped_column(ForeignKey("ss_ads.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(10), default="new")  # new | drop
+    # silent — было до создания поиска или повтор; pending — ждёт отправки; sent — отправлено
+    status: Mapped[str] = mapped_column(String(10), default="pending", index=True)
+    price: Mapped[int | None] = mapped_column(Integer, nullable=True)  # самая низкая цена, о которой уже знаем
+    old_price: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cheap: Mapped[bool] = mapped_column(Boolean, default=False)  # подозрительно дёшево
+    favorite: Mapped[bool] = mapped_column(Boolean, default=False)
+    hidden: Mapped[bool] = mapped_column(Boolean, default=False)
+    seen: Mapped[bool] = mapped_column(Boolean, default=False)  # видели в приложении: снимает метку «Новое»
+    # ведение покупки: "" | wrote | agreed | viewed | bought | refused
+    stage: Mapped[str] = mapped_column(String(10), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    checklist: Mapped[list] = mapped_column(JSON, default=list)  # отмеченные пункты осмотра
+    costs: Mapped[dict] = mapped_column(JSON, default=dict)  # калькулятор перепродажи: buy, repair, other, sell
+    remind_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { motion } from "motion/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Film, Flame, Home, LayoutGrid, Palette, Link2, LogOut, Moon, OctagonX, Play, Plus, Scissors, Send, Settings, Shield, Sparkles, Sun, UserRound, Workflow, type LucideIcon } from "lucide-react";
+import { Film, Flame, Home, LayoutGrid, Palette, Link2, LogOut, Moon, OctagonX, Play, Plus, Scissors, SearchCheck, Send, Settings, Shield, Sparkles, Sun, UserRound, Workflow, type LucideIcon } from "lucide-react";
 import clsx from "clsx";
 import { toast } from "sonner";
 import { api, usd, type BudgetSummary, type Me, type StopState } from "../lib/api";
@@ -62,6 +62,7 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
     { to: "/publications", label: "Публикации", icon: Send },
     { to: "/style", label: "Мой стиль", icon: Palette },
   ] },
+  { title: "Покупки", items: [{ to: "/ss", label: "Монитор ss.lv", icon: SearchCheck }] },
 ];
 const SETTINGS: NavItem = { to: "/settings", label: "Настройки", icon: Settings };
 const ADMIN: NavItem = { to: "/admin", label: "Админка", icon: Shield };

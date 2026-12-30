@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, or_, select
 
-from . import bot, catalog, db, higgsfield, jobs, publishing, scenarios, style, trends
+from . import bot, catalog, db, higgsfield, jobs, publishing, scenarios, ss_bot, ss_monitor, style, trends
 from .config import settings
 from .models import CatalogModel, Generation, SpendEntry, User, now
 from .storage import get_storage
@@ -216,7 +216,7 @@ async def main() -> None:
     await jobs.reset_interrupted()
     log.info("Обработчик запущен")
     # задачи (нарезка и т. п.) идут отдельным циклом: долгий ffmpeg не задерживает генерации и Telegram
-    await asyncio.gather(loop(), telegram_loop(), job_loop(), scenario_loop(), trend_loop())
+    await asyncio.gather(loop(), telegram_loop(), job_loop(), scenario_loop(), trend_loop(), ss_loop())
 
 
 async def loop() -> None:
@@ -259,6 +259,24 @@ async def trend_loop() -> None:
         except Exception:  # noqa: BLE001
             log.exception("Ошибка сбора трендов")
         await asyncio.sleep(max(settings.worker_interval, 20))
+
+
+async def ss_loop() -> None:
+    # монитор ss.lv отдельно: между запросами к сайту есть паузы, они не должны держать остальное
+    cleaned = None
+    while True:
+        try:
+            async with db.SessionLocal() as session:
+                if not await stopped(session):
+                    await ss_monitor.tick(session)
+                    if token := await get_key(session, "telegram"):
+                        await ss_bot.deliver_all(session, token)
+                    if cleaned != now().date():
+                        await ss_monitor.cleanup(session)
+                        cleaned = now().date()
+        except Exception:  # noqa: BLE001
+            log.exception("Ошибка монитора ss.lv")
+        await asyncio.sleep(max(settings.worker_interval, 5))
 
 
 async def telegram_loop() -> None:
