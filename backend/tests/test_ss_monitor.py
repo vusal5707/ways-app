@@ -72,6 +72,11 @@ def test_parse_detail_without_personal_data():
     assert "29123456" not in d.text and "Автомат" not in d.text and "Телефон" not in str(d.options)
 
 
+def test_city_names():
+    assert [ss_parse.clean_city(x) for x in ("Краславa и р-он", "Балви и р-он", "Юрмала, Дубулты", "Rīga")] == \
+        ["Краслава", "Балвы", "Юрмала", "Rīga"]
+
+
 def test_section_path():
     assert ss_parse.section_path("https://www.ss.com/lv/transport/cars/volkswagen/golf-4/sell/page2.html") == GOLF
     assert ss_parse.section_path("ss.lv/ru/electronics/phones/mobile-phones/apple/iphone-14-pro/") == IPHONE
@@ -115,6 +120,36 @@ def test_find_models():
     assert [m["slug"] for m in ss_filters.find_models(q, vw, cars_)] == ["golf-4"]
 
 
+def test_real_site_names():
+    """Названия и заголовки, как на живом ss.lv (30.12.2026)."""
+    make = lambda names: [{"slug": n, "name": n, "path": n} for n in names]  # noqa: E731
+
+    def find(text, slug, name, names):
+        q = ss_filters.parse_query(text)
+        return [m["name"] for m in ss_filters.find_models(q, {"slug": slug, "name": name}, make(names))], q
+    vw = ["Volkswagen Passat (B5)", "Volkswagen Passat (B6)", "Volkswagen Passat Variant", "Volkswagen Golf 4"]
+    assert find("пассат до 1000", "volkswagen", "Volkswagen", vw)[0] == vw[:2]
+    assert find("пассат б5", "volkswagen", "Volkswagen", vw)[0] == vw[:1]
+    bmw = ["BMW 3-я серия", "BMW 5-я серия", "BMW X3", "BMW X5"]
+    found, q = find("бмв 320 дизель до 3000", "bmw", "BMW", bmw)
+    assert found == bmw[:1] and q.filters["model"] == "320"
+    assert ss_filters.failures(ad(model="318", title="BMW", price=100, fuel="diesel"), q.filters) == ["model"]
+    assert ss_filters.failures(ad(model="320", title="BMW", price=100, fuel="diesel"), q.filters) == []
+    assert find("bmw 5 серия", "bmw", "BMW", bmw)[0] == bmw[1:2] and find("bmw x5", "bmw", "BMW", bmw)[0] == bmw[3:]
+    mb = ["Mercedes C-класс", "Mercedes E-класс"]
+    found, q = find("mercedes e220 до 5000", "mercedes", "Mercedes", mb)
+    assert found == mb[1:] and ss_filters.failures(ad(model="E200", title="E200"), q.filters) == ["model"]
+    assert ss_filters.failures(ad(model="E220", title=""), q.filters) == []
+    sams = ["Samsung Galaxy A54 5G", "Samsung Galaxy S25", "Samsung Galaxy S25+", "Samsung Galaxy S25 Ultra"]
+    for text, name in (("самсунг s25 до 500", sams[1]), ("samsung s25+ до 500", sams[2]), ("samsung a54", sams[0]),
+                       ("samsung galaxy s25 ultra", sams[3])):
+        assert find(text, "samsung", "Samsung", sams)[0] == [name], text
+    assert ss_filters.section_name({"name": "Apple"}, {"name": "Apple iPhone 11"}) == "Apple iPhone 11"
+    assert ss_parse.section_path("https://www.ss.lv/ru/electronics/phones/mobile-phones/samsung/galaxy-s25%2b/").endswith("s25%2b/")
+    a = ss_parse.parse_list(page(["Обьём, Gb", "Состояние", "Цена"], [row("1", "Labs telefons", ["128", "б/у", "320 €"])]))[0]
+    assert a.memory == 128 and not a.engine
+
+
 def ad(**kw):
     base = dict(id="1", model="", title="", text="", price=300, price_note="", memory=None, condition="", year=None,
                 mileage=None, fuel="", gearbox="", city="", detailed_at=now())
@@ -151,7 +186,8 @@ def site(monkeypatch):
 
     async def fetch(url):
         calls.append(url)
-        value = pages.get(url.removeprefix(ss_parse.BASE), ss_parse.Gone("нет", 404))
+        path = url.removeprefix(ss_parse.BASE)
+        value = pages.get(path, detail(price="") if path.startswith("/msg/") else ss_parse.Gone("нет", 404))
         if isinstance(value, Exception):
             raise value
         return value
@@ -205,7 +241,7 @@ async def test_new_drop_and_no_repeats(app_client, site, tg):
     site.pages[list_url] = phones(*BASE_ADS)
     await step()
     # первая проверка: одна сводка, старое не рассылается, объявления по одному не открываются
-    assert len(tg) == 1 and "Сейчас подходит объявлений: 1" in tg[0]["text"] and site.calls == [ss_parse.BASE + list_url]
+    assert len(tg) == 1 and "Сейчас подходит объявлений: 1" in tg[0]["text"] and site.calls == [ss_parse.BASE + x for x in (list_url, "/msg/ru/x/1.html")]
     tg.clear()
     # новое объявление с фото
     site.pages[list_url] = phones(("3", "iPhone 14 Pro", "128 GB", "б/у", "370 €"), *BASE_ADS)
@@ -233,6 +269,16 @@ async def test_new_drop_and_no_repeats(app_client, site, tg):
     async with db.SessionLocal() as session:
         prices = (await session.scalars(select(SsPrice.price).where(SsPrice.ad_id == "3").order_by(SsPrice.id))).all()
         assert prices == [370, 350, 380, 350]
+
+
+async def test_first_summary_checks_cheapest(app_client, site, tg):
+    await setup_user()
+    await add_search(filters={"price_max": 400, "words_not": ["на запчасти"]})
+    site.pages[IPHONE + "sell/"] = phones(("9", "iPhone 14 Pro", "128 GB", "б/у", "99 €"), *BASE_ADS)
+    site.pages["/msg/ru/x/9.html"] = detail(text="Экран разбит, отдам на запчасти")
+    site.pages["/msg/ru/x/1.html"] = detail()
+    await step()
+    assert len(tg) == 1 and "подходит объявлений: 1" in tg[0]["text"] and "99 €" not in tg[0]["text"]
 
 
 async def test_stop_words_in_full_text_and_reposts(app_client, site, tg):

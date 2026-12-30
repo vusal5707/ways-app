@@ -21,6 +21,7 @@ DEEP_EVERY = 6         # каждый шестой проход читает в�
 MAX_PAGES = 5
 MAX_SECTIONS = 10      # на один поиск
 MAX_SEARCHES = 50
+FIRST_DETAILS = 5       # столько самых дешёвых проверяем по полному описанию перед первой сводкой
 MAX_DETAILS = 15       # страниц объявлений за один проход раздела
 EMPTY_ALERT = 3        # столько пустых проверок подряд — похоже, сменилась вёрстка
 CATALOG_TTL = timedelta(days=7)
@@ -53,7 +54,7 @@ async def resolve(session, q: ss_filters.Query) -> tuple[list[dict], str]:
         models = await catalog(session, brand["path"])
         found = ss_filters.find_models(q, brand, models)
         if found:
-            return [{"path": m["path"], "name": f"{brand['name']} {m['name']}"} for m in found], ""
+            return [{"path": m["path"], "name": ss_filters.section_name(brand, m)} for m in found], ""
         hint = ", ".join(m["name"] for m in models[:12])
         return [], f"В разделе {brand['name']} не нашёл такую модель. Там есть: {hint}…"
     return [], ("Не нашёл такой марки на ss.lv. Напишите марку и модель латиницей или пришлите ссылку на раздел "
@@ -192,18 +193,19 @@ async def load_detail(session, ad: SsAd) -> bool:
 
 
 def peer_prices(ad: SsAd, others: list[SsAd]) -> list[int]:
-    """Цены похожих: та же память и близкий год."""
+    """Цены похожих: та же память, модель внутри серии и близкий год."""
     return [a.price for a in others if a.id != ad.id and a.price and not a.price_note
+            and (not ad.model or not a.model or a.model == ad.model)
             and (not ad.memory or not a.memory or a.memory == ad.memory)
             and (not ad.year or not a.year or abs(a.year - ad.year) <= 3)]
 
 
 def too_cheap(ad: SsAd, others: list[SsAd]) -> bool:
-    """Цена меньше 45% медианы похожих. Это подсказка, а не вывод: похожих нужно хотя бы пять."""
+    """Цена меньше 45% медианы похожих, у машин меньше 30%: разброс больше. Это подсказка, а не вывод: похожих нужно хотя бы пять."""
     if ad.price is None or ad.price_note:
         return False
     same = peer_prices(ad, others)
-    return len(same) >= 5 and ad.price < statistics.median(same) * 0.45
+    return len(same) >= 5 and ad.price < statistics.median(same) * (0.3 if ss_filters.kind_of(ad.section) == "cars" else 0.45)
 
 
 def fingerprint(ad: SsAd) -> str:
@@ -229,6 +231,11 @@ async def match(session, sec: SsSection, searches: list[SsSearch]) -> None:
             for old in (await session.scalars(select(SsAd).where(SsAd.id.in_(list(hits))))).all():
                 if fp := fingerprint(old):
                     prints.setdefault(fp, hits[old.id])
+        if first:  # среди самых дешёвых больше всего «на запчасти», а в списке видно только начало текста
+            fit = [a for a in ads if a.id not in hits and a.price is not None and not ss_filters.failures(a, s.filters)]
+            for ad in sorted(fit, key=lambda a: a.price)[:FIRST_DETAILS]:
+                if ad.detailed_at is None:
+                    await load_detail(session, ad)
         for ad in ads:
             hit = hits.get(ad.id)
             if hit is not None:
@@ -244,7 +251,7 @@ async def match(session, sec: SsSection, searches: list[SsSearch]) -> None:
                     hit.price, hit.updated_at, hit.seen = ad.price, now(), False
                     hit.cheap = too_cheap(ad, ads)
                 continue
-            if ss_filters.failures(ad, s.filters):
+            if not ad.active or ss_filters.failures(ad, s.filters):
                 continue
             if not first and ad.detailed_at is None:
                 if details_left <= 0:

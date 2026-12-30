@@ -68,6 +68,8 @@ def digest_due(user: User, s: SsSearch, at: datetime | None = None) -> bool:
 def ad_name(ad: SsAd, s: SsSearch | None = None) -> str:
     """«iPhone 14 Pro, 128 GB» или «Golf 4, 2003, 1.9D». Если модели в таблице нет, берём название раздела."""
     base = next((x["name"] for x in (s.sections if s else []) if x["path"] == ad.section), "") or ad.model or ad.title[:60]
+    if ad.model and ss_filters.kind_of(ad.section) == "cars" and re.search(r"\d", ad.model):
+        base = f"{base.split()[0]} {ad.model}"  # раздел «BMW 3-я серия», модель «320»
     parts = [base]
     if ad.memory:
         parts.append(f"{ad.memory} GB")
@@ -213,10 +215,10 @@ async def baseline_done(session, token: str, user: User, chat: str, s: SsSearch)
                                   .where(SsHit.search_id == s.id, SsHit.hidden.is_(False), SsAd.active.is_(True))
                                   .order_by(SsAd.price.nulls_last()))).all()
     if rows:
-        lines = [ad_line(ad, None, s) for _, ad in rows[:5]]
+        lines = [("⚠️ " if hit.cheap else "") + ad_line(ad, None, s) for hit, ad in rows[:5]]
         more = f"\n…и ещё {len(rows) - 5}" if len(rows) > 5 else ""
         text = (f"✅ <b>{esc(s.name)}</b>: слежу. Сейчас подходит объявлений: {len(rows)}, самые дешёвые:\n\n"
-                + "\n".join(lines) + more + "\n\nДальше пишу только о новых и подешевевших.")
+                + "\n".join(lines) + more + ("\n\n⚠️ подозрительно дёшево" if any(h.cheap for h, _ in rows[:5]) else "") + "\n\nДальше пишу только о новых и подешевевших.")
     else:
         fit = await ss_monitor.fitting(session, s.sections, s.filters)
         text = (f"✅ <b>{esc(s.name)}</b>: слежу. Сейчас ничего не подходит (просмотрено: {fit['known']})."
@@ -388,6 +390,8 @@ async def draft_query(session, q: ss_filters.Query) -> dict:
     if not q.filters["words_not"]:
         q.filters["words_not"] = list(ss_filters.STOP_WORDS[q.kind])
     name = sections[0]["name"] if len(sections) == 1 else q.model.title()
+    if q.filters.get("model"):  # номер внутри серии: «BMW 320», а не «BMW 3-я серия»
+        name = f"{name.split()[0]} {q.filters['model'].replace(' ', '').upper()}"
     return {"name": name, "sections": sections, "filters": q.filters}  # модель задана разделом, фильтр не нужен
 
 

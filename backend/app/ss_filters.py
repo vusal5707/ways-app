@@ -105,7 +105,7 @@ ALIASES = [(r"айфон\w*|iphone", "iphone"), (r"эппл?|апл", "apple"), 
            (r"галакси", "galaxy"), (r"сяоми|ксиаоми|ксяоми|xiomi", "xiaomi"), (r"редми", "redmi"),
            (r"хуав[еэ]й", "huawei"), (r"хонор", "honor"), (r"пиксель", "pixel"), (r"гугл", "google"),
            (r"про", "pro"), (r"макс", "max"), (r"плюс", "plus"), (r"мини", "mini"), (r"ультра", "ultra"),
-           (r"эйр|аир", "air"),
+           (r"эйр|аир", "air"), (r"б(?= \d)", "b"),
            (r"фольксваген|фольц\w*|вольксваген|volkswagen|vw|фв", "volkswagen"), (r"гольф", "golf"),
            (r"пассат|пасат", "passat"), (r"поло", "polo"), (r"туран", "touran"), (r"тигуан", "tiguan"),
            (r"ауди", "audi"), (r"бмв", "bmw"), (r"мерседес\w*|mercedes", "mercedes"), (r"опель", "opel"),
@@ -137,6 +137,7 @@ CAR_MODELS = {"golf": "volkswagen", "passat": "volkswagen", "polo": "volkswagen"
 def norm(text: str) -> str:
     """«Айфон 14про», «iPhone14 Pro» → «iphone 14 pro»."""
     low = (text or "").lower().replace("ё", "е")
+    low = re.sub(r"(?<=\w)\+(?!\w)", " plus ", low)  # S25+
     low = re.sub(r"(?<=[a-zа-я])(?=\d)|(?<=\d)(?=[a-zа-я])", " ", low)
     for rx, to in _ALIAS_RX:
         low = rx.sub(to, low)
@@ -335,7 +336,7 @@ def parse_query(text: str) -> Query:
         f["city"] = found_city
     cut(r"(?<!\w)(?:найди|найти|ищу|ищи|хочу|нужен|нужна|мне|купить|за|цен[ау]\w*|модел\w*|машин\w*|авто|телефон\w*|"
         r"и|с|на|следи|мониторь|поиск|добавь|пожалуйста)(?!\w)", lambda m: None)
-    words = norm(re.sub(r"[^\w\s.-]", " ", low)).split()
+    words = norm(re.sub(r"[^\w\s.+-]", " ", low)).split()
     # память без «гб»: «айфон 14 про 128»
     phone = next((PHONE_BRANDS[w] for w in words if w in PHONE_BRANDS), "")
     if phone:
@@ -377,19 +378,47 @@ def find_brand(query: Query, brands: list[dict]) -> dict | None:
     return None
 
 
+def section_name(brand: dict, model: dict) -> str:
+    """На сайте то «iPhone 14», то «Apple iPhone 11»: марку не повторяем."""
+    name = model["name"]
+    return name if name.lower().startswith(brand["name"].lower()) else f"{brand['name']} {name}"
+
+
+SERIES = {"я", "серия", "series", "класс", "class", "clase", "ка"}
+
+
+def _series(query: Query, want: list[str]) -> list[str]:
+    """BMW и Mercedes делятся на серии и классы: «320d» ищем в 3-й серии, «E220» в E-классе. Номер идёт в фильтр."""
+    want = [w for w in want if w not in SERIES]
+    number = next((w for w in want if re.fullmatch(r"[1-9]\d\d", w)), "")
+    if query.brand == "bmw" and number and want[0] == number:
+        query.filters["model"] = number
+        return [number[0]]
+    if query.brand == "mercedes" and len(want) > 1 and want[1] == number:
+        query.filters["model"] = f"{want[0]} {number}"
+        return want[:1]
+    return want
+
+
 def find_models(query: Query, brand: dict, models: list[dict]) -> list[dict]:
     """Разделы под модель. «iphone 14 pro» — ровно один раздел, «golf» — все поколения Golf 1…8."""
     drop = set(_slug_words(brand["name"])) | {brand["slug"]}
     want = [w for w in query.model.split() if w not in drop]
+    if brand["slug"] in ("bmw", "mercedes"):
+        query.brand = brand["slug"]
+        want = _series(query, want)
+        drop |= SERIES
     if not want:
         return []
     known = [(m, [w for w in _slug_words(m["name"]) if w not in drop]) for m in models]
     exact = [m for m, w in known if w == want]
     if not exact:  # «iphone» могут не писать в названии раздела или, наоборот, писать, а человек — нет
-        exact = [m for m, w in known if w and [x for x in w if x != "iphone"] == [x for x in want if x != "iphone"]]
+        def short(words: list[str]) -> list[str]:  # и «Galaxy», и «5G» пишут не всегда
+            return [x for x in re.sub(r"\b5 g\b", "", " ".join(words)).split() if x not in ("iphone", "galaxy")]
+        exact = [m for m, w in known if short(w) and short(w) == short(want)]
     if exact and query.kind == "phones":
         return exact[:1]
-    family = [m for m, w in known if w[:len(want)] == want and all(x.isdigit() for x in w[len(want):])]
+    family = [m for m, w in known if w[:len(want)] == want and all(x.isdigit() or x == "b" for x in w[len(want):])]
     if family or exact:
         return (exact + [m for m in family if m not in exact])[:10]
     names = {" ".join(w): m for m, w in known if w}

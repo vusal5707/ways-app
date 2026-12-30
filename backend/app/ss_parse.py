@@ -204,14 +204,15 @@ class Listing:
 
 
 HEADERS = (("price", r"^(цена|cena)"), ("year", r"^(год|gads|gada)"), ("mileage", r"^(пробег|nobrauk)"),
-           ("engine", r"^(объ[её]м|двиг|tilp|dzin)"), ("memory", r"^(память|пам\.|atmiņ|объ[её]м пам)"),
+           ("engine", r"^(об[ъь][её]м|двиг|tilp|dzin)"), ("memory", r"^(память|пам\.|atmiņ|об[ъь][её]м пам)"),
            ("condition", r"^(сост|stāv)"), ("model", r"^(модель|марка|modelis|marka)"),
            ("city", r"^(место|город|район|vieta|pilsēta|rajons)"))
 
 
 def _field(header: str) -> str:
     low = header.lower().strip()
-    if re.search(r"память|пам\.|atmiņ", low):
+    # на сайте написано «Обьём, Gb», с мягким знаком
+    if re.search(r"память|пам\.|atmiņ|\b(gb|гб)\b", low):
         return "memory"
     return next((name for name, rx in HEADERS if re.search(rx, low)), "")
 
@@ -315,6 +316,17 @@ class Detail:
     inspection: str = ""
 
 
+_LOOKALIKE = str.maketrans("aceopxyABCEHKMOPTX", "асеорхуАВСЕНКМОРТХ")
+
+
+def clean_city(value: str) -> str:
+    """«Краславa и р-он» → «Краслава»: на сайте в русских названиях попадаются латинские буквы."""
+    city = re.sub(r"\s+и\s+р-о?н\.?$", "", value.split(",")[0].strip())
+    if re.search(r"[а-яё]", city, re.I):
+        city = city.translate(_LOOKALIKE)
+    return {"Балви": "Балвы"}.get(city, city)[:100]
+
+
 def parse_detail(html: str) -> Detail:
     root = tree(html)
     d = Detail()
@@ -332,9 +344,9 @@ def parse_detail(html: str) -> Detail:
             if not name or not value:
                 continue
             if re.search(r"^(место|город|vieta|pilsēta)", low):
-                d.city = value.split(",")[0].strip()[:100]
+                d.city = clean_city(value)
             else:
-                d.options[name[:60]] = strip_phones(value)[:300]
+                d.options[name[:60]] = strip_phones(value.split("Рассчитать")[0].strip())[:300]
             if re.search(r"кпп|коробк|ātrumk", low):
                 d.gearbox = parse_gearbox(value)
             elif re.search(r"двигател|motors|dzinēj", low):
@@ -408,7 +420,7 @@ def section_path(url: str) -> str:
     parts = [x for x in parts if not x.endswith(".html")]
     while parts and parts[-1] in SERVICE:
         parts.pop()
-    if len(parts) < 2 or not all(re.fullmatch(r"[\w-]{1,80}", x) for x in parts):
+    if len(parts) < 2 or not all(re.fullmatch(r"(?:[\w-]|%2b){1,80}", x, re.I) for x in parts):
         raise ValueError("Откройте на ss.lv нужный раздел и скопируйте ссылку на него")
     return "/ru/" + "/".join(parts) + "/"
 
