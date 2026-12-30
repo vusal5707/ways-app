@@ -16,6 +16,7 @@ from .store import get_setting, put_setting
 log = logging.getLogger("ways.ss")
 
 EVERY = timedelta(minutes=5)
+SOON = timedelta(minutes=1)  # первая проверка не уместилась в один проход
 JITTER = 90            # секунд: запросы не уходят строго по часам
 DEEP_EVERY = 6         # каждый шестой проход читает все страницы раздела: ищем подешевевшие и снятые
 MAX_PAGES = 5
@@ -213,9 +214,10 @@ def fingerprint(ad: SsAd) -> str:
     return f"{text}|{ad.model}|{ad.year}|{ad.memory}" if len(text) >= 40 else ""
 
 
-async def match(session, sec: SsSection, searches: list[SsSearch]) -> None:
+async def match(session, sec: SsSection, searches: list[SsSearch]) -> bool:
+    """True — первая проверка какого-то поиска ещё не закончена."""
     ads = (await session.scalars(select(SsAd).where(SsAd.section == sec.path, SsAd.active.is_(True)))).all()
-    details_left = MAX_DETAILS
+    details_left, unfinished = MAX_DETAILS, False
     for s in searches:
         try:
             await session.refresh(s)  # пока грузились страницы, поиск могли изменить или удалить
@@ -223,7 +225,8 @@ async def match(session, sec: SsSection, searches: list[SsSearch]) -> None:
             continue
         if s.paused or sec.path not in [x["path"] for x in s.sections]:
             continue
-        first = sec.path in (s.baseline or [])
+        first, waiting = sec.path in (s.baseline or []), False
+        by_text = bool(s.filters.get("words_all") or s.filters.get("words_any"))  # нужен полный текст
         hits = {h.ad_id: h for h in (await session.scalars(select(SsHit).where(SsHit.search_id == s.id))).all()}
         # тот же текст под новым номером — перезалив; о нём пишем, только если стало дешевле
         prints: dict[str, SsHit] = {}
@@ -253,8 +256,9 @@ async def match(session, sec: SsSection, searches: list[SsSearch]) -> None:
                 continue
             if not ad.active or ss_filters.failures(ad, s.filters):
                 continue
-            if not first and ad.detailed_at is None:
+            if (not first or by_text) and ad.detailed_at is None:
                 if details_left <= 0:
+                    waiting = True
                     continue  # возьмём в следующий проход
                 details_left -= 1
                 if not await load_detail(session, ad) or ss_filters.failures(ad, s.filters):
@@ -276,13 +280,16 @@ async def match(session, sec: SsSection, searches: list[SsSearch]) -> None:
                         favorite=False, hidden=bool(twin and twin.hidden), seen=status == "silent")
             session.add(hit)
             hits[ad.id] = hit
-        if first:
+        if first and waiting:
+            unfinished = True
+        elif first:
             s.baseline = [p for p in s.baseline if p != sec.path]
+    return unfinished
 
 
 # ------------------------------------------------------------------ проход
 
-async def poll(session, sec: SsSection, searches: list[SsSearch]) -> None:
+async def poll(session, sec: SsSection, searches: list[SsSearch]) -> bool:
     deep = sec.polls % DEEP_EVERY == 0 or any(sec.path in (s.baseline or []) for s in searches)
     items: dict[str, ss_parse.Listing] = {}
     html = await ss_parse.fetch(ss_parse.list_url(sec.path))
@@ -303,8 +310,9 @@ async def poll(session, sec: SsSection, searches: list[SsSearch]) -> None:
     had = await session.scalar(select(SsAd.id).where(SsAd.section == sec.path).limit(1))
     sec.empty_streak = 0 if items or not had else sec.empty_streak + 1
     await session.commit()
-    await match(session, sec, searches)
+    unfinished = await match(session, sec, searches)
     sec.polls += 1
+    return unfinished
 
 
 async def tick(session) -> bool:
@@ -322,9 +330,9 @@ async def tick(session) -> bool:
         return False
     path = sec.path
     try:
-        await poll(session, sec, by_path[path])
+        unfinished = await poll(session, sec, by_path[path])
         sec.errors, sec.error, sec.checked_at = 0, "", now()
-        pause = EVERY + timedelta(seconds=random.randint(0, JITTER))
+        pause = SOON if unfinished else EVERY + timedelta(seconds=random.randint(0, JITTER))
     except ss_parse.SsError as exc:
         await session.rollback()
         sec = await session.get(SsSection, path)
@@ -339,8 +347,9 @@ async def tick(session) -> bool:
 
 
 async def cleanup(session) -> None:
-    """Снятые объявления без отметки «избранное» удаляем через 90 дней."""
-    favorite = select(SsHit.ad_id).where(or_(SsHit.favorite.is_(True), SsHit.stage != "", SsHit.note != ""))
+    """Снятые объявления удаляем через 90 дней, кроме избранных и тех, где есть статус, заметка или напоминание."""
+    favorite = select(SsHit.ad_id).where(or_(SsHit.favorite.is_(True), SsHit.stage != "", SsHit.note != "",
+                                             SsHit.remind_at.is_not(None)))
     await session.execute(delete(SsAd).where(SsAd.active.is_(False), SsAd.last_seen_at < now() - KEEP_GONE,
                                              SsAd.id.not_in(favorite)))
     await session.commit()

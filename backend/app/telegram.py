@@ -105,12 +105,17 @@ async def download(token: str, file_id: str, dest: Path, limit: int = 5 * 1024 *
         raise TelegramError("Telegram: файл недоступен или слишком большой")
     async with httpx.AsyncClient(timeout=60) as client:
         try:
-            resp = await client.get(f"{API}/file/bot{token}/{path}")
+            async with client.stream("GET", f"{API}/file/bot{token}/{path}") as resp:
+                if resp.status_code != 200:
+                    raise TelegramError(f"Telegram: файл не скачался ({resp.status_code})")
+                body = bytearray()
+                async for chunk in resp.aiter_bytes():
+                    body += chunk
+                    if len(body) > limit:  # размер в ответе Telegram бывает не указан
+                        raise TelegramError("Telegram: файл слишком большой")
         except httpx.HTTPError as exc:  # в тексте ошибки httpx есть адрес с токеном, его не показываем
             raise TelegramError(f"Telegram: файл не скачался ({exc.__class__.__name__})") from None
-    if resp.status_code != 200 or len(resp.content) > limit:
-        raise TelegramError(f"Telegram: файл не скачался ({resp.status_code})")
-    dest.write_bytes(resp.content)
+    dest.write_bytes(body)
 
 
 async def answer(token: str, callback_id: str, text: str = "") -> None:

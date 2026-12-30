@@ -339,7 +339,12 @@ def test_quiet_and_digest_time():
     at = lambda h, m=0: datetime(2026, 12, 30, h, m, tzinfo=UTC)  # noqa: E731  Рига = UTC+2
     assert ss_bot.is_quiet(user, at(21, 30)) and ss_bot.is_quiet(user, at(5)) and not ss_bot.is_quiet(user, at(6, 1))
     s = SimpleNamespace(mode="daily", digest_at=at(17) - timedelta(days=1), created_at=at(1) - timedelta(days=9))
-    assert not ss_bot.digest_due(user, s, at(16, 59)) and ss_bot.digest_due(user, s, at(17, 1))
+    old = at(10)
+    assert not ss_bot.digest_due(user, s, old, at(16, 59)) and ss_bot.digest_due(user, s, old, at(17, 1))
+    # давно ничего не было, находка утром ждёт вечера; найденное до сводки в тихие часы уходит утром
+    s.digest_at = None
+    assert not ss_bot.digest_due(user, s, at(8), at(8, 5)) and ss_bot.digest_due(user, s, at(8), at(17, 1))
+    assert ss_bot.digest_due(user, s, at(16) - timedelta(days=1), at(6, 5))
 
 
 async def test_errors_back_off_and_alert(app_client, site, tg):
@@ -533,7 +538,16 @@ async def test_mini_app_flow(owner_client, site, tg):
     # смена условий не стирает начатую покупку
     await c.patch(f"/api/ss/searches/{sid}", json={"filters": {"price_max": 100}})
     assert [i["id"] for i in (await c.get("/api/ss/hits")).json()["items"]] == [hid]
-    await c.patch(f"/api/ss/hits/{hid}", json={"hidden": True})
+    # одно объявление в двух поисках: скрывается и возвращается в обоих
+    async with db.SessionLocal() as session:
+        ad_id = (await session.get(SsHit, hid)).ad_id
+        other = await ss_monitor.create_search(session, 1, name="Второй", sections=d["sections"], filters={})
+        session.add(SsHit(search_id=other.id, ad_id=ad_id, kind="new", status="silent", favorite=False, hidden=False, seen=True))
+        await session.commit()
+    for hidden in (True, False, True):
+        await c.patch(f"/api/ss/hits/{hid}", json={"hidden": hidden})
+        async with db.SessionLocal() as session:
+            assert set((await session.scalars(select(SsHit.hidden).where(SsHit.ad_id == ad_id))).all()) == {hidden}
     assert (await c.get("/api/ss/hits")).json()["items"] == []
     conf = {"quiet_on": True, "quiet_from": "22", "quiet_to": "7:30", "digest_at": "20:00"}
     assert (await c.put("/api/ss/settings", json=conf)).json()["quiet_to"] == "07:30"
@@ -624,7 +638,8 @@ async def test_ai_search_from_free_text(owner_client, site, tg, ai):
     ai.calls.clear()
     await say("айфон 14 про до 300")
     assert ai.calls == [] and "до 300 €" in tg[-1]["text"]
-    for answer in ({"search": False}, llm.LLMError("нет денег"), "не json", {"search": True, "model": "x", "filters": {"memory": 5}}):
+    for answer in ({"search": False}, llm.LLMError("нет денег"), "не json", {"search": True, "model": "x", "filters": {"memory": 5}},
+                   {"search": True, "kind": [], "model": "x"}):
         ai.search = answer
         tg.clear()
         await say("расскажи анекдот про кота")
@@ -730,8 +745,107 @@ async def test_llm_images(monkeypatch):
     assert seen["messages"][0]["content"] == "p"
     await llm._openai("k", "m", "s", "p", [JPEG])
     assert seen["messages"][1]["content"][1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
-    part = llm.genai_types.Part.from_bytes(data=JPEG, mime_type="image/jpeg")
-    assert part.inline_data.mime_type == "image/jpeg"
+
+    async def generate(**kw):
+        seen.update(kw)
+        return SimpleNamespace(text="ок")
+    models = SimpleNamespace(generate_content=generate)
+    monkeypatch.setattr(llm.genai, "Client", lambda **kw: SimpleNamespace(aio=SimpleNamespace(models=models)))
+    assert await llm._gemini("k", "m", "s", "p", [JPEG]) == "ок"
+    part, text = seen["contents"]
+    assert part.inline_data.data == JPEG and part.inline_data.mime_type == "image/jpeg" and text == "p"
+    await llm._gemini("k", "m", "s", "p")
+    assert seen["contents"] == "p"
     assert llm.image_type(b"<html>") == ""
     assert ss_ai._photo_url("https://i.ss.lv/a.jpg") and not ss_ai._photo_url("https://evil.example/a.jpg")
     assert not ss_ai._photo_url("https://evilss.lv/a.jpg") and not ss_ai._photo_url("http://i.ss.lv/a.jpg")
+
+
+async def test_first_check_reads_text_for_required_words(app_client, site, tg, monkeypatch):
+    """Обязательные слова видны только в полном тексте: до сводки открываем все подходящие, хоть и в несколько проходов."""
+    monkeypatch.setattr(ss_monitor, "MAX_DETAILS", 2)
+    await setup_user()
+    await add_search(filters={"price_max": 400, "words_all": ["чек"]})
+    ids = [str(i) for i in range(20, 30)]
+    site.pages[IPHONE + "sell/"] = phones(*[(i, "iPhone 14 Pro", "128 GB", "б/у", f"3{i} €") for i in ids])
+    for i in ids:
+        site.pages[f"/msg/ru/x/{i}.html"] = detail(text="Есть чек" if i in ("20", "29") else "Без документов")
+    await step()
+    assert tg == []
+    async with db.SessionLocal() as session:
+        assert (await session.scalar(select(SsSection.next_at))) < now() + timedelta(minutes=2)
+    for _ in range(3):
+        await step()
+    assert len(tg) == 1 and "подходит объявлений: 2" in tg[0]["text"]
+
+
+async def test_cleanup_keeps_reminders(app_client, site, tg):
+    await setup_user()
+    sid = await add_search()
+    old = now() - timedelta(days=200)
+    async with db.SessionLocal() as session:
+        for i, at in (("50", None), ("51", now() + timedelta(days=1))):
+            session.add(SsAd(id=i, section=IPHONE, url="u", title="t", text="", images=[], options={}, model="", price=1,
+                             first_seen_at=old, last_seen_at=old, active=False))
+            await session.flush()
+            session.add(SsHit(search_id=sid, ad_id=i, kind="new", status="sent", favorite=False, hidden=False, seen=True, remind_at=at))
+        await session.commit()
+        await ss_monitor.cleanup(session)
+        assert (await session.scalars(select(SsAd.id))).all() == ["51"]
+
+
+async def test_bot_answers(app_client, site, tg):
+    from app.store import get_setting, put_setting
+    await setup_user()
+    sid = await add_search(urgent_below=250)
+    async with db.SessionLocal() as session:
+        await put_setting(session, "tg_edit", {"555": "7"})
+        await ss_bot.set_wait(session, "555", {"do": "urgent", "id": sid})
+        assert await get_setting(session, "tg_edit") == {}  # важен последний вопрос
+    await say("не знаю")
+    assert "Пришлите число или 0" in tg[-1]["text"]
+    async with db.SessionLocal() as session:
+        await put_setting(session, "tg_edit", {"555": "7"})
+    await say("/cancel")
+    async with db.SessionLocal() as session:
+        assert (await session.get(SsSearch, sid)).urgent_below == 250
+        assert await get_setting(session, "tg_edit") == {} and not await ss_bot.get_wait(session, "555")
+
+
+def test_engine_letter_and_mileage():
+    def query(text, slug, name):
+        q = ss_filters.parse_query(text)
+        assert ss_filters.find_models(q, {"slug": slug, "name": name}, [{"slug": "x", "path": "x", "name": n} for n in
+                                      ("BMW 3-я серия", "Mercedes E-класс")])
+        return q.filters
+    assert query("bmw 320d", "bmw", "BMW")["fuel"] == ["diesel"] and query("bmw 320i", "bmw", "BMW")["fuel"] == ["petrol"]
+    assert query("mercedes e220 cdi", "mercedes", "Mercedes")["fuel"] == ["diesel"]
+    assert query("bmw 320 e90", "bmw", "BMW")["fuel"] == [] == query("bmw 320", "bmw", "BMW")["fuel"]
+    assert ss_filters.failures(ad(mileage=10, price=1), {"mileage_max": 0}) == ["mileage"]
+
+
+def test_init_data_with_odd_hash():
+    from app.security import telegram_user_id
+    assert telegram_user_id("auth_date=1&user=%7B%7D&hash=%D1%8F", "t") is None
+
+
+async def test_download_stops_at_limit(monkeypatch, tmp_path):
+    import httpx
+    read = []
+
+    async def body():
+        for _ in range(100):
+            read.append(1)
+            yield b"x" * 1000
+
+    async def call(token, method, data=None, **kw):
+        return {"file_path": "voice/1.ogg"}  # без file_size
+    client = httpx.AsyncClient
+    monkeypatch.setattr(telegram, "call", call)
+    monkeypatch.setattr(telegram.httpx, "AsyncClient", lambda **kw: client(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, content=body()))))
+    with pytest.raises(telegram.TelegramError):
+        await telegram.download("t", "f", tmp_path / "a", limit=5000)
+    assert len(read) < 10 and not (tmp_path / "a").exists()
+    await telegram.download("t", "f", tmp_path / "a", limit=200_000)
+    assert (tmp_path / "a").stat().st_size == 100_000

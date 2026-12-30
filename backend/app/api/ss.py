@@ -314,11 +314,11 @@ async def update_hit(hit_id: int, data: HitPatch, user: User = Depends(ss_user),
     for k, v in values.items():
         if v is not None or k == "remind_at":
             setattr(hit, k, v)
-    if values.get("hidden"):
-        hit.favorite = False
+    if values.get("hidden") is not None:  # одно объявление может быть в нескольких поисках
         mine = select(SsSearch.id).where(SsSearch.user_id == user.id)
         for h in (await session.scalars(select(SsHit).where(SsHit.ad_id == ad.id, SsHit.search_id.in_(mine)))).all():
-            h.hidden, h.favorite = True, False
+            h.hidden = values["hidden"]
+            h.favorite = h.favorite and not h.hidden
     await session.commit()
     return await detail_view(session, hit, ad, s)
 

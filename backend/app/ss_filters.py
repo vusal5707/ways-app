@@ -224,7 +224,7 @@ def failures(ad, f: dict) -> list[str]:
             bad.append("condition")
     if ad.year and ((f["year_min"] and ad.year < f["year_min"]) or (f["year_max"] and ad.year > f["year_max"])):
         bad.append("year")
-    if f["mileage_max"] and ad.mileage and ad.mileage > f["mileage_max"]:
+    if f["mileage_max"] is not None and ad.mileage is not None and ad.mileage > f["mileage_max"]:
         bad.append("mileage")
     if f["fuel"] and ad.fuel and ad.fuel not in f["fuel"]:
         bad.append("fuel")
@@ -256,7 +256,7 @@ def unknown(ad, f: dict) -> list[str]:
     for key, value, name in (("memory", ad.memory, "память"), ("fuel", ad.fuel, "топливо"),
                              ("gearbox", ad.gearbox, "коробка"), ("mileage_max", ad.mileage, "пробег"),
                              ("condition", ad.condition, "состояние")):
-        if f[key] and not value:
+        if f[key] not in (None, "", []) and value in (None, ""):
             out.append(name)
     if (f["city"] or f["near_city"]) and not ad.city:
         out.append("город")
@@ -384,6 +384,7 @@ def section_name(brand: dict, model: dict) -> str:
     return name if name.lower().startswith(brand["name"].lower()) else f"{brand['name']} {name}"
 
 
+ENGINE = {"d": "diesel", "cdi": "diesel", "i": "petrol"}  # 320d, E220 CDI; «e» не берём: бывает кузов E90
 SERIES = {"я", "серия", "series", "класс", "class", "clase", "ка"}
 
 
@@ -391,6 +392,9 @@ def _series(query: Query, want: list[str]) -> list[str]:
     """BMW и Mercedes делятся на серии и классы: «320d» ищем в 3-й серии, «E220» в E-классе. Номер идёт в фильтр."""
     want = [w for w in want if w not in SERIES]
     number = next((w for w in want if re.fullmatch(r"[1-9]\d\d", w)), "")
+    engine = next((ENGINE[w] for w in want[want.index(number) + 1:] if w in ENGINE), "") if number else ""
+    if engine and not query.filters.get("fuel"):  # в таблице сайта модель без буквы: «320», топливо отдельно
+        query.filters["fuel"] = [engine]
     if query.brand == "bmw" and number and want[0] == number:
         query.filters["model"] = number
         return [number[0]]
@@ -462,8 +466,8 @@ def describe(f: dict) -> str:
         out.append(f"от {f['year_min']} г.")
     elif f["year_max"]:
         out.append(f"до {f['year_max']} г.")
-    if f["mileage_max"]:
-        out.append(f"пробег до {f['mileage_max'] // 1000} тыс. км")
+    if (km := f["mileage_max"]) is not None:
+        out.append(f"пробег до {km // 1000} тыс. км" if km >= 1000 else f"пробег до {km} км")
     out += ["/".join(FUEL_NAMES[x] for x in f["fuel"])] if f["fuel"] else []
     out += ["/".join(GEARBOX_NAMES[x] for x in f["gearbox"])] if f["gearbox"] else []
     if f["condition"]:

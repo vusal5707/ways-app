@@ -50,7 +50,8 @@ def is_quiet(user: User, at: datetime | None = None) -> bool:
     return a <= local < b if a < b else local >= a or local < b
 
 
-def digest_due(user: User, s: SsSearch, at: datetime | None = None) -> bool:
+def digest_due(user: User, s: SsSearch, oldest: datetime, at: datetime | None = None) -> bool:
+    """Пора ли слать сводку. oldest — когда появилась самая старая неотправленная находка."""
     at = at or now()
     if s.mode == "hourly":
         return s.digest_at is None or at - s.digest_at >= timedelta(hours=1)
@@ -60,7 +61,8 @@ def digest_due(user: User, s: SsSearch, at: datetime | None = None) -> bool:
     slot = local.replace(hour=h, minute=m, second=0, microsecond=0)
     if local < slot:
         slot -= timedelta(days=1)
-    return (s.digest_at or s.created_at).astimezone(tz) < slot
+    # то, что нашлось после назначенного времени, ждёт следующего
+    return (s.digest_at or s.created_at) < slot and oldest <= slot
 
 
 # ------------------------------------------------------------------ тексты
@@ -249,7 +251,7 @@ async def deliver(session, token: str, user: User, chat: str) -> None:
         urgent = [(h, a) for h, a in ready if s.urgent_below and a.price is not None and a.price < s.urgent_below]
         if s.mode == "instant":
             batch = urgent if quiet else ready
-        elif not quiet and ready and digest_due(user, s):
+        elif not quiet and ready and digest_due(user, s, min(h.updated_at for h, _ in ready)):
             batch, s.digest_at = ready, now()
         else:
             batch = urgent
@@ -334,6 +336,9 @@ async def set_wait(session, chat: str, value: dict | None) -> None:
     state.pop(chat, None)
     if value:
         state[chat] = value | {"at": now().isoformat()}
+        edit = await get_setting(session, "tg_edit")
+        if edit.pop(chat, None):  # бот ждёт ответа только на последний вопрос, иначе «400» станет подписью ролика
+            await put_setting(session, "tg_edit", edit)
     await put_setting(session, "ss_wait", state)
 
 
@@ -575,6 +580,8 @@ async def answer_wait(session, token: str, user: User, chat: str, wait: dict, te
         await ss_monitor.update_search(session, s, filters=dict(s.filters) | {"words_not": words})
     elif what == "urgent":
         value = ss_parse.number(text)
+        if value is None:
+            raise ValueError("Пришлите число или 0, чтобы выключить")
         s.urgent_below = value or None
         await session.commit()
     await set_wait(session, chat, None)
@@ -632,7 +639,7 @@ async def on_callback(session, token: str, user: User, chat: str, cb: dict) -> N
             later(token, chat, work)
             return
         if action == "fav":
-            hit.favorite, hit.updated_at = not hit.favorite, now()
+            hit.favorite = not hit.favorite
             reply = "Добавлено в избранное" if hit.favorite else "Убрано из избранного"
         else:
             # скрываем во всех своих поисках сразу

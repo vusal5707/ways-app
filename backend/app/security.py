@@ -82,7 +82,8 @@ def telegram_user_id(init_data: str, bot_token: str, max_age: int = 86400) -> st
     given = fields.pop("hash", "")
     check = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
     secret = hmac.new(b"WebAppData", bot_token.encode(), hashlib.sha256).digest()
-    if not hmac.compare_digest(hmac.new(secret, check.encode(), hashlib.sha256).hexdigest(), given):
+    good = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+    if not given.isascii() or not hmac.compare_digest(good, given):  # не-ASCII compare_digest не принимает
         return None
     try:
         if time.time() - int(fields["auth_date"]) > max_age:

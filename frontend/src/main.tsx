@@ -16,7 +16,7 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <Suspense fallback={null}>
+        <Suspense fallback={<div role="status" style={{ padding: 24, textAlign: "center" }}>Загружаю…</div>}>
           <Routes>
             <Route path="/ss/*" element={<SsApp />} />
             <Route path="*" element={<App />} />

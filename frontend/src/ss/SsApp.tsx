@@ -250,15 +250,19 @@ function SearchForm({ st, search }: { st: State; search?: Search }) {
   const [drop, setDrop] = useState(search?.notify_drop ?? true);
   const [urgent, setUrgent] = useState<number | null>(search?.urgent_below ?? null);
   const [confirm, setConfirm] = useState(false);
+  const [more, setMore] = useState(!!search?.filters.city?.length);  // условие по городу не должно быть спрятано
   const patch = (p: Partial<Filters>) => setF((old) => ({ ...old, ...p }));
 
   // «Что ищем» → раздел ss.lv. Цена и прочее из фразы тоже попадают в форму
+  const asked = useRef("");  // ответ на текст, который уже поменяли, не нужен
   const find = useMutation({
     mutationFn: (value: string) => ss<Draft>("/draft", { method: "POST", json: { text: value } }),
-    onSuccess: (d) => {
+    onSuccess: (d, value) => {
+      if (asked.current !== value) return;
       setSections(d.sections);
       setKind(d.kind);
       if (!search) setText(d.name);
+      if (d.filters.city.length) setMore(true);
       setF((old) => {
         const next = { ...old, model: d.filters.model };
         for (const k of ["price_min", "price_max", "year_min", "year_max", "mileage_max"] as const) if (d.filters[k] !== null) next[k] = d.filters[k];
@@ -294,7 +298,8 @@ function SearchForm({ st, search }: { st: State; search?: Search }) {
   const cap = kind === "cars" ? 10_000 : 1_000;
   const max = Math.max(cap, f.price_max ?? 0);
   const price = f.price_max ?? max;
-  const submitText = () => { if (text.trim().length > 1 && !find.isPending) find.mutate(text.trim()); };
+  const submitText = () => { if (text.trim().length > 1 && !find.isPending) { asked.current = text.trim(); find.mutate(asked.current); } };
+  const forget = () => { asked.current = ""; find.reset(); setSections([]); };
   const note = find.isPending ? "Ищу раздел на ss.lv…" : !sections.length ? "Сначала напишите, что ищем"
     : fit.error ? "ss.lv сейчас не отвечает, поиск всё равно можно сохранить"
     : fit.data ? (fit.data.fits ? `Сейчас подходит: ${fit.data.fits}` : fit.data.hint || "Сейчас ничего не подходит") : "Считаю…";
@@ -306,10 +311,10 @@ function SearchForm({ st, search }: { st: State; search?: Search }) {
                 onClick={() => (sections.length ? save.mutate() : submitText())}>{sections.length ? "Сохранить поиск" : "Найти раздел"}</button></>}>
       <div className="c">
         {!search && <Seg options={[["phones", "Телефоны"], ["cars", "Авто"]]} value={kind === "other" ? "phones" : kind}
-                         onChange={(k) => { setKind(k); setSections([]); setF({ ...EMPTY, price_max: f.price_max, words_not: st.stop_words[k] }); }} />}
+                         onChange={(k) => { setKind(k); forget(); setF({ ...EMPTY, price_max: f.price_max, words_not: st.stop_words[k] }); }} />}
         <label className="lb" htmlFor="ssm-what" style={{ marginTop: search ? 0 : 15 }}>{search ? "Название" : "Что ищем"}</label>
         <input id="ssm-what" className="in" value={text} placeholder={kind === "cars" ? "VW Golf дизель до 1000" : "iPhone 14 Pro до 400"} maxLength={200}
-               enterKeyHint="search" onChange={(e) => { setText(e.target.value); if (!search && sections.length) { setSections([]); find.reset(); } }}
+               enterKeyHint="search" onChange={(e) => { setText(e.target.value); if (!search) forget(); }}
                onBlur={() => !search && !sections.length && submitText()}
                onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
         {find.error && !sections.length && <div className="mut" role="alert" style={{ marginTop: 8, color: "var(--red)" }}>{(find.error as Error).message}</div>}
@@ -355,13 +360,17 @@ function SearchForm({ st, search }: { st: State; search?: Search }) {
       )}
       <div className="c"><span className="lb">Не показывать, если есть слова</span>
         <Words value={f.words_not} onChange={(v) => patch({ words_not: v })} /></div>
-      <details className="c"><summary>Ещё условия</summary>
+      <details className="c" open={more} onToggle={(e) => { if (e.target === e.currentTarget) setMore(e.currentTarget.open); }}><summary>Ещё условия</summary>
         <span className="lb" style={{ marginTop: 14 }}>Состояние</span>
         <Seg options={[["", "Любое"], ["new", "Новое"], ["used", "Б/у"]]} value={f.condition} onChange={(v) => patch({ condition: v })} />
         <span className="lb" style={{ marginTop: 14 }}>Должны быть все слова</span>
         <Words value={f.words_all} onChange={(v) => patch({ words_all: v })} />
         <span className="lb" style={{ marginTop: 14 }}>Хотя бы одно из слов</span>
         <Words value={f.words_any} onChange={(v) => patch({ words_any: v })} />
+        <span className="lb" style={{ marginTop: 14 }}>Только в этих городах</span>
+        {!!f.city.length && <Chips options={f.city.map((c) => [c, `${c} ×`])} value={f.city} onChange={(v) => patch({ city: v })} />}
+        <select className="in" aria-label="Добавить город" style={{ marginTop: f.city.length ? 10 : 0 }} value="" onChange={(e) => patch({ city: [...f.city, e.target.value] })}>
+          <option value="">{f.city.length ? "Добавить город" : "Любой город"}</option>{st.cities.filter((c) => !f.city.includes(c)).map((c) => <option key={c}>{c}</option>)}</select>
         <span className="lb" style={{ marginTop: 14 }}>Расстояние по прямой</span>
         <div className="two">
           <select className="in" aria-label="Город" value={f.near_city} onChange={(e) => patch({ near_city: e.target.value, near_km: e.target.value ? f.near_km ?? 50 : null })}>
@@ -627,7 +636,7 @@ function Resale({ h, save }: { h: HitFull; save: (c: Record<string, number | nul
   const spent = (c.buy ?? 0) + (c.repair ?? 0) + (c.other ?? 0);
   const profit = c.sell ? c.sell - spent : null;
   return (
-    <details className="c" onBlur={() => save(c)}><summary>Калькулятор перепродажи</summary>
+    <details className="c" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) save(c); }}><summary>Калькулятор перепродажи</summary>
       <div className="two" style={{ marginTop: 12 }}>
         {([["buy", "Покупка, €"], ["repair", "Ремонт, €"], ["other", "Расходы, €"], ["sell", "Продажа, €"]] as const).map(([k, label]) => (
           <label key={k}><span className="mut">{label}</span><Num label={label} placeholder="0" value={c[k] ?? null} onChange={(v) => setC({ ...c, [k]: v })} /></label>))}

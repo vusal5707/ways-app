@@ -82,7 +82,9 @@ async def understand(session, text: str, user_id: int | None) -> ss_filters.Quer
     data = await _ask(session, SEARCH_SYSTEM, text[:1000], user_id)
     if data.get("search") is not True:
         return None
-    kind = data.get("kind") if data.get("kind") in ss_filters.KINDS else ""
+    kind = data.get("kind")
+    if not isinstance(kind, str) or kind not in ss_filters.KINDS:
+        kind = ""  # раздел найдём по марке и модели
     brand = ss_filters.norm(str(data.get("brand") or ""))[:60]
     model = ss_filters.norm(str(data.get("model") or ""))[:100]
     if not model:

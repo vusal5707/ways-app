@@ -271,6 +271,7 @@ async def on_callback(session, token: str, cb: dict) -> None:
         state = await get_setting(session, "tg_edit")
         state[chat_id] = p.id
         await put_setting(session, "tg_edit", state)
+        await ss_bot.set_wait(session, chat_id, None)
         await telegram.answer(token, cb["id"])
         await telegram.send_text(token, chat_id, "Пришлите новую подпись одним сообщением. Хештеги можно написать "
                                                  "в конце через #. Отмена: /cancel")
@@ -344,11 +345,11 @@ async def on_message(session, token: str, msg: dict) -> None:
     if user is None:
         return
     state = await get_setting(session, "tg_edit")
-    if text == "/cancel" and await ss_bot.on_text(session, token, user, chat_id, text):
-        return
     if text == "/cancel":
         if state.pop(chat_id, None):
             await put_setting(session, "tg_edit", state)
+        if await ss_bot.on_text(session, token, user, chat_id, text):
+            return
         await telegram.send_text(token, chat_id, "Хорошо, ничего не меняю.")
         return
     if text == "/queue":
