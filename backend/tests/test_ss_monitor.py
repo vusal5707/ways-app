@@ -1,0 +1,411 @@
+"""Монитор ss.lv: разбор страниц, фильтры, уведомления, управление из бота. Сеть и Telegram подменены."""
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import select
+
+from app import bot, db, ss_bot, ss_filters, ss_monitor, ss_parse, telegram
+from app.models import SsAd, SsHit, SsPrice, SsSearch, SsSection, User, now
+
+IPHONE = "/ru/electronics/phones/mobile-phones/apple/iphone-14-pro/"
+GOLF = "/ru/transport/cars/volkswagen/golf-4/"
+
+
+def row(id_, text, cells, img="https://i.ss.lv/gallery/1/1/1.th2.jpg", slug=None):
+    tds = "".join(f'<td class="msga2-o pp6" nowrap c=1>{c}</td>' for c in cells)
+    href = f"/msg/ru/x/{slug or id_}.html"
+    return (f'<tr id="tr_{id_}"><td class="msga2 pp0"><input type=checkbox id="c{id_}"></td>'
+            f'<td class="msga2"><a href="{href}" id="im{id_}"><img src="{img}" class="isfoto foto_list" alt=""></a></td>'
+            f'<td class="msg2"><div class="d1"><a id="dm_{id_}" class="am" href="{href}">{text}</a></div></td>{tds}</tr>')
+
+
+def page(headers, rows, pages=1):
+    head = "".join(f'<td class="msg_column_td"><noindex><a class="a18" href="/x">{h}</a></noindex></td>' for h in headers)
+    nav = "".join(f'<a class="navi" href="/ru/x/sell/page{i}.html">{i}</a>' for i in range(2, pages + 1))
+    return ('<html><body><table><tr id="head_line"><td class="msg_column" colspan=3>Объявления</td>' + head + "</tr>"
+            + "".join(rows) + '<tr id="tr_bnr_712" style="display:none;"><td colspan=9>реклама</td></tr></table>'
+            + nav + "</body></html>")
+
+
+def phones(*items):
+    return page(["Память", "Сост.", "Цена"], [row(i, t, [m, c, p]) for i, t, m, c, p in items])
+
+
+def cars(*items):
+    return page(["Год", "Объем", "Пробег", "Цена"], [row(i, t, rest) for i, t, *rest in items])
+
+
+def detail(text="Отличный телефон", city="Рига", price="370 €", **options):
+    opts = "".join(f'<tr><td class="ads_opt_name">{k}:</td><td class="ads_opt"><b>{v}</b></td></tr>'
+                   for k, v in options.items())
+    return f"""<html><body><div id="msg_div_msg">{text}, тел. 29123456 <br><table>{opts}</table>
+      <table><tr><td class="ads_price_name">Цена:</td><td class="ads_price" id="tdo_8">{price}</td></tr></table></div>
+      <div class="pic_dv_thumbnail"><a href="https://i.ss.lv/gallery/1/2/3/a.800.jpg"><img src="x"></a></div>
+      <table><tr><td class="ads_contacts_name">Телефон:</td><td class="ads_contacts">(+371)29-12-**</td></tr>
+      <tr><td class="ads_contacts_name">Место:</td><td class="ads_contacts">{city}</td></tr></table></body></html>"""
+
+
+# ------------------------------------------------------------------ разбор
+
+def test_parse_lists():
+    ads = ss_parse.parse_list(cars(("101", "Продаю Golf, звоните 29 123 456", "2003", "1.9D", "250 тыс.", "1,200 €"),
+                                   ("102", "В рассрочку", "2010", "1.4", "-", "95 €/мес."),
+                                   ("103", "Меняю", "1999", "1.6 газ", "310 тыс.", "-")))
+    a, b, c = ads
+    assert (a.id, a.price, a.year, a.fuel, a.mileage) == ("101", 1200, 2003, "diesel", 250_000)
+    assert "29 123 456" not in a.title and a.url == "https://www.ss.lv/msg/ru/x/101.html"
+    assert (b.price, b.price_note, b.fuel, b.mileage) == (95, "monthly", "petrol", None)
+    assert (c.price, c.price_note, c.fuel) == (None, "none", "gas")
+    p = ss_parse.parse_list(phones(("1", "iPhone 14 Pro", "128 GB", "б/у", "370 €")))[0]
+    assert (p.memory, p.condition, p.price) == (128, "б/у", 370) and p.image.startswith("https://i.ss.lv")
+    assert ss_parse.parse_list("<html>пусто</html>") == []
+    assert ss_parse.page_count(page([], [], 4)) == 4
+
+
+def test_parse_detail_without_personal_data():
+    d = ss_parse.parse_detail(detail(city="Юрмала, Дубулты", **{"Коробка передач": "Автомат", "Двигатель": "1.9 дизель"}))
+    assert d.city == "Юрмала" and d.gearbox == "auto" and d.fuel == "diesel" and d.price == 370
+    assert d.images == ["https://i.ss.lv/gallery/1/2/3/a.800.jpg"]
+    assert "29123456" not in d.text and "Автомат" not in d.text and "Телефон" not in str(d.options)
+
+
+def test_section_path():
+    assert ss_parse.section_path("https://www.ss.com/lv/transport/cars/volkswagen/golf-4/sell/page2.html") == GOLF
+    assert ss_parse.section_path("ss.lv/ru/electronics/phones/mobile-phones/apple/iphone-14-pro/") == IPHONE
+    for bad in ("https://evil.example/ru/transport/cars/", "https://www.ss.lv/msg/ru/transport/cars/x.html",
+                "https://www.ss.lv/ru/"):
+        with pytest.raises(ValueError):
+            ss_parse.section_path(bad)
+
+
+# ------------------------------------------------------------------ фразы и фильтры
+
+def test_parse_query():
+    q = ss_filters.parse_query("айфон 14 про 128гб до 400 без царапин, трещин")
+    assert (q.kind, q.brand, q.model) == ("phones", "apple", "iphone 14 pro")
+    assert q.filters["price_max"] == 400 and q.filters["memory"] == [128]
+    assert {"царапин", "трещин", "куплю"} <= set(q.filters["words_not"])
+    assert ss_filters.parse_query("iPhone14 Pro 128 меньше 400€").filters["memory"] == [128]
+    q = ss_filters.parse_query("гольф дизель не автомат от 2003 года пробег до 250 тыс км до 1000 в Риге")
+    assert (q.kind, q.brand, q.model) == ("cars", "volkswagen", "golf")
+    f = q.filters
+    assert (f["price_max"], f["year_min"], f["mileage_max"], f["fuel"], f["gearbox"], f["city"]) == \
+        (1000, 2003, 250_000, ["diesel"], ["manual"], ["Рига"])
+    q = ss_filters.parse_query("audi a4 от 500 до 2000 евро")
+    assert q.model == "audi a 4" and (q.filters["price_min"], q.filters["price_max"]) == (500, 2000)
+    assert ss_filters.parse_query("привет").filters["price_max"] is None
+
+
+def test_find_models():
+    models = [{"slug": s, "name": n, "path": s} for s, n in (
+        ("iphone-14", "iPhone 14"), ("iphone-14-pro", "iPhone 14 Pro"), ("iphone-14-pro-max", "iPhone 14 Pro Max"))]
+    brand = {"slug": "apple", "name": "Apple"}
+    found = ss_filters.find_models(ss_filters.parse_query("айфон 14 про до 400"), brand, models)
+    assert [m["slug"] for m in found] == ["iphone-14-pro"]
+    assert ss_filters.find_models(ss_filters.parse_query("айфон 13 про"), brand, models) == []
+    cars_ = [{"slug": s, "name": n, "path": s} for s, n in (("golf-3", "Golf 3"), ("golf-4", "Golf 4"),
+                                                            ("golf-plus", "Golf Plus"), ("polo", "Polo"))]
+    vw = {"slug": "volkswagen", "name": "Volkswagen"}
+    q = ss_filters.parse_query("гольф до 1000")
+    assert [m["slug"] for m in ss_filters.find_models(q, vw, cars_)] == ["golf-3", "golf-4"]
+    q = ss_filters.parse_query("гольф 4 до 1000")
+    assert [m["slug"] for m in ss_filters.find_models(q, vw, cars_)] == ["golf-4"]
+
+
+def ad(**kw):
+    base = dict(id="1", model="", title="", text="", price=300, price_note="", memory=None, condition="", year=None,
+                mileage=None, fuel="", gearbox="", city="", detailed_at=now())
+    return SimpleNamespace(**base | kw)
+
+
+def test_failures():
+    f = ss_filters.clean({"price_max": 400, "price_by_memory": {"128": 350}, "memory": [128, 256],
+                          "words_not": ["на запчасти", "куплю"], "near_city": "Рига", "near_km": 50})
+    assert ss_filters.failures(ad(price=390, memory=256), f) == []
+    assert ss_filters.failures(ad(price=390, memory=128), f) == ["price"]
+    assert ss_filters.failures(ad(memory=512), f) == ["memory"]
+    assert ss_filters.failures(ad(text="Продам на запчасть"), f) == ["words_not"]
+    assert ss_filters.failures(ad(price=20, price_note="monthly"), f) == ["monthly"]
+    assert ss_filters.failures(ad(city="Юрмала"), f) == [] and ss_filters.failures(ad(city="Лиепая"), f) == ["distance"]
+    assert ss_filters.unknown(ad(price=None), f) == ["цена", "память", "город"]
+    m = ss_filters.clean({"model": "айфон 14 про"})
+    assert ss_filters.failures(ad(model="iPhone 14 Pro"), m) == []
+    assert ss_filters.failures(ad(model="iPhone 14 Pro Max"), m) == ["model"]
+    assert ss_filters.failures(ad(title="Айфон 14 про макс, 256"), m) == ["model"]
+    assert ss_filters.failures(ad(title="Продам 14pro iPhone, как новый"), m) == []
+    need = ss_filters.clean({"words_any": ["чек", "гарантия"], "words_all": ["зарядка"]})
+    assert ss_filters.failures(ad(text="есть чек и зарядка"), need) == []
+    assert ss_filters.failures(ad(text="есть чек"), need) == ["words_all"]
+
+
+# ------------------------------------------------------------------ проход целиком
+
+@pytest.fixture
+def site(monkeypatch):
+    """Подменный ss.lv: адрес → страница или исключение."""
+    pages: dict = {}
+    calls: list[str] = []
+
+    async def fetch(url):
+        calls.append(url)
+        value = pages.get(url.removeprefix(ss_parse.BASE), ss_parse.Gone("нет", 404))
+        if isinstance(value, Exception):
+            raise value
+        return value
+    monkeypatch.setattr(ss_parse, "fetch", fetch)
+    return SimpleNamespace(pages=pages, calls=calls)
+
+
+@pytest.fixture
+def tg(monkeypatch):
+    sent: list[dict] = []
+
+    async def call(token, method, data=None, files=None, timeout=30):
+        sent.append({"method": method, **(data or {})})
+        return {"message_id": len(sent)}
+    monkeypatch.setattr(telegram, "call", call)
+    return sent
+
+
+async def setup_user(quiet=False):
+    async with db.SessionLocal() as session:
+        user = await session.get(User, 1)
+        user.prefs = dict(user.prefs or {}) | {"telegram": {"chat_id": "555"}, "ss": {"quiet_on": quiet}}
+        await session.commit()
+
+
+async def add_search(path=IPHONE, name="iPhone 14 Pro", **kw):
+    async with db.SessionLocal() as session:
+        s = await ss_monitor.create_search(session, 1, name=name, sections=[{"path": path, "name": name}],
+                                           filters=kw.pop("filters", {"price_max": 400}), **kw)
+        return s.id
+
+
+async def step():
+    """Проверить раздел и разослать уведомления, не дожидаясь расписания."""
+    async with db.SessionLocal() as session:
+        for sec in (await session.scalars(select(SsSection))).all():
+            sec.next_at = now() - timedelta(seconds=1)
+        await session.commit()
+        while await ss_monitor.tick(session):
+            pass
+        await ss_bot.deliver_all(session, "t")
+
+
+BASE_ADS = (("1", "iPhone 14 Pro чёрный", "128 GB", "б/у", "390 €"), ("2", "iPhone 14 Pro", "256 GB", "б/у", "450 €"))
+
+
+async def test_new_drop_and_no_repeats(app_client, site, tg):
+    await setup_user()
+    await add_search()
+    list_url = IPHONE + "sell/"
+    site.pages[list_url] = phones(*BASE_ADS)
+    await step()
+    # первая проверка: одна сводка, старое не рассылается, объявления по одному не открываются
+    assert len(tg) == 1 and "Сейчас подходит объявлений: 1" in tg[0]["text"] and site.calls == [ss_parse.BASE + list_url]
+    tg.clear()
+    # новое объявление с фото
+    site.pages[list_url] = phones(("3", "iPhone 14 Pro", "128 GB", "б/у", "370 €"), *BASE_ADS)
+    site.pages["/msg/ru/x/3.html"] = detail()
+    await step()
+    assert [m["method"] for m in tg] == ["sendPhoto"]
+    assert "370 €" in tg[0]["caption"] and "Рига" in tg[0]["caption"] and "29123456" not in tg[0]["caption"]
+    tg.clear()
+    await step()
+    assert tg == []
+    # старое подешевело и теперь подходит; уже показанное тоже подешевело
+    site.pages[list_url] = phones(("3", "iPhone 14 Pro", "128 GB", "б/у", "350 €"), BASE_ADS[0],
+                                  ("2", "iPhone 14 Pro", "256 GB", "б/у", "395 €"))
+    site.pages["/msg/ru/x/2.html"] = detail(price="395 €")
+    await step()
+    captions = sorted(m["caption"] for m in tg)
+    assert len(captions) == 2 and all("Подешевело" in c for c in captions)
+    assert any("395 €" in c and "450 €" in c and "−55 €" in c for c in captions)
+    tg.clear()
+    # цена скачет вверх и обратно — это не снижение
+    for price in ("380 €", "350 €"):
+        site.pages[list_url] = phones(("3", "iPhone 14 Pro", "128 GB", "б/у", price), BASE_ADS[0])
+        await step()
+    assert tg == []
+    async with db.SessionLocal() as session:
+        prices = (await session.scalars(select(SsPrice.price).where(SsPrice.ad_id == "3").order_by(SsPrice.id))).all()
+        assert prices == [370, 350, 380, 350]
+
+
+async def test_stop_words_in_full_text_and_reposts(app_client, site, tg):
+    await setup_user()
+    await add_search(filters={"price_max": 400, "words_not": ["на запчасти"]})
+    long = "Продаю iPhone 14 Pro в отличном состоянии, полный комплект, без торга"
+    url = IPHONE + "sell/"
+    site.pages[url] = phones(("1", long, "128 GB", "б/у", "390 €"))
+    await step()
+    tg.clear()
+    site.pages[url] = phones(("1", long, "128 GB", "б/у", "390 €"), ("5", "iPhone", "128 GB", "б/у", "200 €"),
+                             ("6", long, "128 GB", "б/у", "390 €"))
+    site.pages["/msg/ru/x/5.html"] = detail(text="Продаётся на запчасти")
+    site.pages["/msg/ru/x/6.html"] = detail(text=long)
+    await step()
+    assert tg == []  # 5 — на запчасти, 6 — перезалив по той же цене
+    site.pages[url] = phones(("7", long, "128 GB", "б/у", "340 €"))
+    site.pages["/msg/ru/x/7.html"] = detail(text=long)
+    await step()
+    assert len(tg) == 1 and "Подешевело" in tg[0]["caption"]
+
+
+async def test_quiet_hours_urgent_and_digest(app_client, site, tg, monkeypatch):
+    await setup_user()
+    sid = await add_search(urgent_below=250)
+    url = IPHONE + "sell/"
+    site.pages[url] = phones(BASE_ADS[1])
+    await step()
+    tg.clear()
+    quiet = {"on": True}
+    monkeypatch.setattr(ss_bot, "is_quiet", lambda user, at=None: quiet["on"])
+    site.pages[url] = phones(("3", "iPhone", "128 GB", "б/у", "370 €"), ("4", "iPhone", "128 GB", "б/у", "240 €"))
+    site.pages["/msg/ru/x/3.html"] = site.pages["/msg/ru/x/4.html"] = detail()
+    await step()
+    assert len(tg) == 1 and "240 €" in tg[0]["caption"]
+    quiet["on"] = False
+    await step()
+    assert len(tg) == 2 and "370 €" in tg[1]["caption"]
+    # раз в час — одним списком
+    async with db.SessionLocal() as session:
+        s = await session.get(SsSearch, sid)
+        s.mode, s.digest_at, s.urgent_below = "hourly", now(), None
+        await session.commit()
+    site.pages[url] = phones(("8", "iPhone", "128 GB", "б/у", "360 €"))
+    site.pages["/msg/ru/x/8.html"] = detail()
+    await step()
+    assert len(tg) == 2
+    async with db.SessionLocal() as session:
+        (await session.get(SsSearch, sid)).digest_at = now() - timedelta(hours=2)
+        await session.commit()
+    await step()
+    assert len(tg) == 3 and "360 €" in tg[2]["text"]
+
+
+def test_quiet_and_digest_time():
+    user = SimpleNamespace(prefs={"ss": {"quiet_on": True, "quiet_from": "23:00", "quiet_to": "08:00"},
+                                  "publish": {"timezone": "Europe/Riga"}})
+    at = lambda h, m=0: datetime(2026, 12, 30, h, m, tzinfo=UTC)  # noqa: E731  Рига = UTC+2
+    assert ss_bot.is_quiet(user, at(21, 30)) and ss_bot.is_quiet(user, at(5)) and not ss_bot.is_quiet(user, at(6, 1))
+    s = SimpleNamespace(mode="daily", digest_at=at(17) - timedelta(days=1), created_at=at(1) - timedelta(days=9))
+    assert not ss_bot.digest_due(user, s, at(16, 59)) and ss_bot.digest_due(user, s, at(17, 1))
+
+
+async def test_errors_back_off_and_alert(app_client, site, tg):
+    await setup_user()
+    await add_search()
+    site.pages[IPHONE + "sell/"] = ss_parse.SsError("ss.lv ответил ошибкой 403", 403)
+    for _ in range(4):
+        await step()
+    assert len(tg) == 1 and "403" in tg[0]["text"]  # одно предупреждение, не четыре
+    async with db.SessionLocal() as session:
+        sec = await session.get(SsSection, IPHONE)
+        assert sec.errors == 4 and sec.next_at > now() + timedelta(minutes=30)
+
+
+async def test_empty_page_does_not_wipe(app_client, site, tg):
+    await setup_user()
+    await add_search()
+    site.pages[IPHONE + "sell/"] = phones(*BASE_ADS)
+    await step()
+    tg.clear()
+    site.pages[IPHONE + "sell/"] = "<html>новая вёрстка</html>"
+    for _ in range(3):
+        await step()
+    assert len(tg) == 1 and "сменил вёрстку" in tg[0]["text"]
+    async with db.SessionLocal() as session:
+        assert all(a.active for a in (await session.scalars(select(SsAd))).all())
+
+
+async def test_suspicious_price(app_client, site, tg):
+    await setup_user()
+    await add_search(filters={"price_max": 1000})
+    site.pages[IPHONE + "sell/"] = phones(*[(str(i), f"iPhone {i}", "128 GB", "б/у", f"{380 + i} €") for i in range(10, 16)])
+    await step()
+    tg.clear()
+    site.pages[IPHONE + "sell/"] = phones(("99", "iPhone", "128 GB", "б/у", "100 €"),
+                                          *[(str(i), f"iPhone {i}", "128 GB", "б/у", f"{380 + i} €") for i in range(10, 16)])
+    site.pages["/msg/ru/x/99.html"] = detail(price="100 €")
+    await step()
+    assert len(tg) == 1 and "Подозрительно дёшево" in tg[0]["caption"]
+
+
+# ------------------------------------------------------------------ управление из бота
+
+def link(path, name):
+    return f'<a class="a_category" href="{path}">{name}</a>'
+
+
+async def say(text, chat=555):
+    await bot.handle_update("t", {"message": {"chat": {"id": chat, "type": "private"}, "text": text}})
+
+
+async def press(data, chat=555, **message):
+    await bot.handle_update("t", {"callback_query": {"id": "1", "data": data,
+                                                     "message": {"message_id": 7, "chat": {"id": chat}, **message}}})
+
+
+async def test_create_from_text_and_manage(app_client, site, tg):
+    await setup_user()
+    apple = ss_parse.PHONES + "apple/"
+    site.pages[ss_parse.PHONES] = link(apple, "Apple") + link(ss_parse.PHONES + "samsung/", "Samsung")
+    site.pages[apple] = link(IPHONE, "iPhone 14 Pro") + link(apple + "iphone-14-pro-max/", "iPhone 14 Pro Max") \
+        + link(apple + "sell/", "Продажа")
+    await say("айфон 14 про до 400")
+    assert "Создать поиск" in tg[-1]["text"] and "iPhone 14 Pro" in tg[-1]["text"] and "до 400 €" in tg[-1]["text"]
+    await press("ss:new:0")
+    async with db.SessionLocal() as session:
+        s = (await session.scalars(select(SsSearch))).one()
+        assert s.sections == [{"path": IPHONE, "name": "Apple iPhone 14 Pro"}] and s.filters["price_max"] == 400
+        sid = s.id
+    site.pages[IPHONE + "sell/"] = phones(*BASE_ADS)
+    await step()
+    await press(f"ss:price:{sid}")
+    await say("128: 380, 256: 460")
+    async with db.SessionLocal() as session:
+        s = await session.get(SsSearch, sid)
+        assert s.filters["price_by_memory"] == {"128": 380, "256": 460} and s.baseline == [IPHONE]
+    await step()
+    async with db.SessionLocal() as session:
+        assert [h.ad_id for h in (await session.scalars(select(SsHit))).all()] == ["2"]
+        hit = (await session.scalars(select(SsHit))).one()
+    await press(f"ss:fav:{hit.id}", photo=[{}])
+    await say("/fav")
+    assert "450 €" in tg[-1]["text"]
+    await press(f"ss:stop:{sid}")
+    await say("битый, чехол")
+    await press(f"ss:mode:{sid}")
+    await press(f"ss:pause:{sid}")
+    async with db.SessionLocal() as session:
+        s = await session.get(SsSearch, sid)
+        assert s.filters["words_not"] == ["битый", "чехол"] and s.mode == "hourly" and s.paused
+    # чужой чат ничего не может
+    await press(f"ss:del2:{sid}", chat=666)
+    async with db.SessionLocal() as session:
+        assert await session.get(SsSearch, sid) is not None
+    await press(f"ss:del2:{sid}")
+    async with db.SessionLocal() as session:
+        assert (await session.scalars(select(SsHit))).all() == []
+
+
+async def test_link_and_unknown_text(app_client, site, tg):
+    await setup_user()
+    await say("https://www.ss.lv/lv/transport/cars/volkswagen/golf-4/sell/ до 1000 дизель")
+    assert "Создать поиск" in tg[-1]["text"] and "до 1 000 €" in tg[-1]["text"] and "дизель" in tg[-1]["text"]
+    await press("ss:new:0")
+    async with db.SessionLocal() as session:
+        s = (await session.scalars(select(SsSearch))).one()
+        assert s.kind == "cars" and s.sections[0]["path"] == GOLF and s.filters["model"] == ""
+    await say("спасибо")
+    assert "/ss" in tg[-1]["text"]
+
+
+async def test_hint_when_nothing_fits(app_client, site, tg):
+    await setup_user()
+    await add_search(filters={"price_max": 300})
+    site.pages[IPHONE + "sell/"] = phones(*BASE_ADS)
+    await step()
+    assert "ничего не подходит" in tg[0]["text"] and "Если поднять цену до 450 €" in tg[0]["text"]

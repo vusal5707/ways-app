@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
-from . import db, publishing, telegram, uploadpost
+from . import db, publishing, ss_bot, telegram, uploadpost
 from .models import Generation, Publication, User, new_id, now
 from .storage import get_storage
 from .store import get_key, get_setting, put_setting
@@ -228,6 +228,13 @@ async def on_callback(session, token: str, cb: dict) -> None:
     data = str(cb.get("data") or "")
     chat_id = str(((cb.get("message") or {}).get("chat") or {}).get("id") or "")
     parts = data.split(":")
+    if parts[0] == "ss":  # монитор ss.lv
+        user = await user_by_chat(session, chat_id)
+        if user is None:
+            await telegram.answer(token, cb["id"], "Сначала привяжите аккаунт в настройках сайта")
+            return
+        await ss_bot.on_callback(session, token, user, chat_id, cb)
+        return
     if len(parts) != 3 or parts[0] != "p":
         await telegram.answer(token, cb["id"])
         return
@@ -337,6 +344,8 @@ async def on_message(session, token: str, msg: dict) -> None:
     if user is None:
         return
     state = await get_setting(session, "tg_edit")
+    if text == "/cancel" and await ss_bot.on_text(session, token, user, chat_id, text):
+        return
     if text == "/cancel":
         if state.pop(chat_id, None):
             await put_setting(session, "tg_edit", state)
@@ -367,7 +376,11 @@ async def on_message(session, token: str, msg: dict) -> None:
         await refresh(session, token, p, "Подпись обновлена")
         await telegram.send_text(token, chat_id, "Подпись обновлена ✅")
         return
-    await telegram.send_text(token, chat_id, "Команды: /queue — очередь публикаций, /cancel — отменить ввод.")
+    if text and await ss_bot.on_text(session, token, user, chat_id, text):
+        return
+    await telegram.send_text(token, chat_id, "Команды: /queue — очередь публикаций, /ss — поиски на ss.lv, /cancel — "
+                                             "отменить ввод.\n\nЧтобы следить за ss.lv, напишите, например: айфон 14 про "
+                                             "до 400")
 
 
 async def handle_update(token: str, update: dict) -> None:
