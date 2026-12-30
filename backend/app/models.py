@@ -350,6 +350,13 @@ class SsHit(Base):
     cheap: Mapped[bool] = mapped_column(Boolean, default=False)  # подозрительно дёшево
     favorite: Mapped[bool] = mapped_column(Boolean, default=False)
     hidden: Mapped[bool] = mapped_column(Boolean, default=False)
+    seen: Mapped[bool] = mapped_column(Boolean, default=False)  # видели в приложении: снимает метку «Новое»
+    # ведение покупки: "" | wrote | agreed | viewed | bought | refused
+    stage: Mapped[str] = mapped_column(String(10), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    checklist: Mapped[list] = mapped_column(JSON, default=list)  # отмеченные пункты осмотра
+    costs: Mapped[dict] = mapped_column(JSON, default=dict)  # калькулятор перепродажи: buy, repair, other, sell
+    remind_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -6,8 +6,8 @@ import random
 import statistics
 from datetime import datetime, timedelta
 
-from sqlalchemy import delete, select
-from sqlalchemy.exc import InvalidRequestError
+from sqlalchemy import delete, or_, select
+from sqlalchemy.exc import IntegrityError, InvalidRequestError
 
 from . import ss_filters, ss_parse
 from .models import SsAd, SsHit, SsPrice, SsSearch, SsSection, now
@@ -130,7 +130,8 @@ async def prune_hits(session, s: SsSearch) -> None:
     paths = {x["path"] for x in s.sections}
     for hit, ad in rows:
         if ad.section not in paths or ss_filters.failures(ad, s.filters):
-            await session.delete(hit)
+            if not (hit.stage or hit.note or hit.remind_at):  # с начатой покупкой не расстаёмся
+                await session.delete(hit)
 
 
 # ------------------------------------------------------------------ объявления
@@ -235,7 +236,7 @@ async def match(session, sec: SsSection, searches: list[SsSearch]) -> None:
                         if hit.status != "pending" or hit.kind == "drop":
                             hit.old_price = hit.old_price if hit.status == "pending" else hit.price
                             hit.kind, hit.status = "drop", "pending"
-                    hit.price, hit.updated_at = ad.price, now()
+                    hit.price, hit.updated_at, hit.seen = ad.price, now(), False
                     hit.cheap = too_cheap(ad, ads)
                 continue
             if ss_filters.failures(ad, s.filters):
@@ -260,7 +261,7 @@ async def match(session, sec: SsSection, searches: list[SsSearch]) -> None:
                 status = "silent"
             hit = SsHit(search_id=s.id, ad_id=ad.id, kind="drop" if dropped and not first else "new", status=status,
                         price=ad.price, old_price=None if first else old_price, cheap=too_cheap(ad, ads),
-                        favorite=False, hidden=bool(twin and twin.hidden))
+                        favorite=False, hidden=bool(twin and twin.hidden), seen=status == "silent")
             session.add(hit)
             hits[ad.id] = hit
         if first:
@@ -327,7 +328,7 @@ async def tick(session) -> bool:
 
 async def cleanup(session) -> None:
     """Снятые объявления без отметки «избранное» удаляем через 90 дней."""
-    favorite = select(SsHit.ad_id).where(SsHit.favorite.is_(True))
+    favorite = select(SsHit.ad_id).where(or_(SsHit.favorite.is_(True), SsHit.stage != "", SsHit.note != ""))
     await session.execute(delete(SsAd).where(SsAd.active.is_(False), SsAd.last_seen_at < now() - KEEP_GONE,
                                              SsAd.id.not_in(favorite)))
     await session.commit()
@@ -357,6 +358,19 @@ async def fitting(session, sections: list[dict], filters: dict) -> dict:
                 hint = f"Если убрать {names[best]}, подойдёт: {single.count(best)}"
     return {"known": len(ads), "fits": len(good), "hint": hint,
             "cheapest": min((a.price for a in good if a.price is not None), default=None)}
+
+
+async def peek(session, sections: list[dict]) -> None:
+    """Для «сейчас подходит N» в форме нового поиска: первая страница разделов, которые ещё не смотрели."""
+    for x in sections[:2]:
+        if await session.scalar(select(SsAd.id).where(SsAd.section == x["path"]).limit(1)):
+            continue
+        items = ss_parse.parse_list(await ss_parse.fetch(ss_parse.list_url(x["path"])))
+        try:
+            await store(session, x["path"], items)
+            await session.commit()
+        except IntegrityError:  # тот же раздел только что записал обработчик
+            await session.rollback()
 
 
 async def price_history(session, ad_id: str) -> list[dict]:

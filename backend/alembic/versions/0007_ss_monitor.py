@@ -2,7 +2,7 @@
 
 Revision ID: 0007
 Revises: 0006
-Create Date: 2026-12-30 09:06:15.757111
+Create Date: 2026-12-30 09:10:45.840817
 """
 from alembic import op
 import sqlalchemy as sa
@@ -95,6 +95,12 @@ def upgrade() -> None:
     sa.Column('cheap', sa.Boolean(), nullable=False),
     sa.Column('favorite', sa.Boolean(), nullable=False),
     sa.Column('hidden', sa.Boolean(), nullable=False),
+    sa.Column('seen', sa.Boolean(), nullable=False),
+    sa.Column('stage', sa.String(length=10), nullable=False),
+    sa.Column('note', sa.Text(), nullable=False),
+    sa.Column('checklist', sa.JSON(), nullable=False),
+    sa.Column('costs', sa.JSON(), nullable=False),
+    sa.Column('remind_at', sa.DateTime(timezone=True), nullable=True),
     sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
     sa.Column('sent_at', sa.DateTime(timezone=True), nullable=True),
@@ -105,6 +111,7 @@ def upgrade() -> None:
     )
     op.create_index(op.f('ix_ss_hits_ad_id'), 'ss_hits', ['ad_id'], unique=False)
     op.create_index(op.f('ix_ss_hits_created_at'), 'ss_hits', ['created_at'], unique=False)
+    op.create_index(op.f('ix_ss_hits_remind_at'), 'ss_hits', ['remind_at'], unique=False)
     op.create_index(op.f('ix_ss_hits_search_id'), 'ss_hits', ['search_id'], unique=False)
     op.create_index(op.f('ix_ss_hits_status'), 'ss_hits', ['status'], unique=False)
 
@@ -112,6 +119,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_index(op.f('ix_ss_hits_status'), table_name='ss_hits')
     op.drop_index(op.f('ix_ss_hits_search_id'), table_name='ss_hits')
+    op.drop_index(op.f('ix_ss_hits_remind_at'), table_name='ss_hits')
     op.drop_index(op.f('ix_ss_hits_created_at'), table_name='ss_hits')
     op.drop_index(op.f('ix_ss_hits_ad_id'), table_name='ss_hits')
     op.drop_table('ss_hits')

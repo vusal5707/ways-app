@@ -408,6 +408,7 @@ async def run() -> None:
             if webhook_cleared_for != token:
                 await telegram.call(token, "deleteWebhook", {"drop_pending_updates": "false"})
                 webhook_cleared_for = token
+                await ss_bot.menu_button(token)
             items = await telegram.updates(token, offset)
         except telegram.TelegramError as exc:
             log.warning("Telegram: %s", exc)

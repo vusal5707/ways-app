@@ -409,3 +409,105 @@ async def test_hint_when_nothing_fits(app_client, site, tg):
     site.pages[IPHONE + "sell/"] = phones(*BASE_ADS)
     await step()
     assert "ничего не подходит" in tg[0]["text"] and "Если поднять цену до 450 €" in tg[0]["text"]
+
+
+# ------------------------------------------------------------------ мини-приложение
+
+def init_data(token, user_id, age=0):
+    import hashlib
+    import hmac
+    import json
+    import time
+    from urllib.parse import urlencode
+    fields = {"auth_date": str(int(time.time()) - age), "query_id": "q", "user": json.dumps({"id": user_id})}
+    check = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
+    secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+    return urlencode(fields | {"hash": hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()})
+
+
+async def test_mini_app_auth(app_client):
+    from app.store import set_key
+    async with db.SessionLocal() as session:
+        await set_key(session, "telegram", "1:tok")
+    await setup_user()
+
+    async def status(data):
+        return (await app_client.get("/api/ss/state", headers={"X-Telegram-Init-Data": data} if data else {})).status_code
+    assert await status("") == 401
+    assert await status(init_data("1:tok", 555)) == 200
+    assert await status(init_data("1:tok", 556)) == 401  # не привязан
+    assert await status(init_data("2:other", 555)) == 401  # чужая подпись
+    assert await status(init_data("1:tok", 555, age=90_000)) == 401  # устарело
+    # подпись мини-приложения не открывает остальной сайт
+    resp = await app_client.get("/api/dashboard", headers={"X-Telegram-Init-Data": init_data("1:tok", 555)})
+    assert resp.status_code == 401
+
+
+async def test_mini_app_flow(owner_client, site, tg):
+    await setup_user()
+    c, url = owner_client, IPHONE + "sell/"
+    site.pages[url] = phones(*BASE_ADS)
+    d = (await c.post("/api/ss/draft", json={"text": "https://www.ss.lv" + IPHONE + " до 400"})).json()
+    assert d["kind"] == "phones" and d["filters"]["price_max"] == 400
+    p = (await c.post("/api/ss/preview", json={"sections": d["sections"], "filters": d["filters"]})).json()
+    assert p["known"] == 2 and p["fits"] == 1
+    sid = (await c.post("/api/ss/searches", json={k: d[k] for k in ("name", "sections", "filters")})).json()["id"]
+    assert (await c.post("/api/ss/searches", json={"sections": [{"path": "https://evil.example/a/b"}]})).status_code == 400
+    await step()
+    site.pages[url] = phones(("3", "iPhone", "128 GB", "б/у", "370 €"), *BASE_ADS)
+    site.pages["/msg/ru/x/3.html"] = site.pages["/msg/ru/x/1.html"] = detail()
+    await step()
+    s = (await c.get("/api/ss/state")).json()["searches"][0]
+    assert (s["total"], s["new"], s["drop"], s["ready"]) == (2, 1, 0, True) and s["checked_at"]
+    items = (await c.get("/api/ss/hits")).json()["items"]
+    assert [i["price"] for i in items] == [370, 390] and [i["new"] for i in items] == [True, False]
+    hid = items[0]["id"]
+    full = (await c.get(f"/api/ss/hits/{hid}")).json()
+    assert full["city"] == "Рига" and full["history"][0]["price"] == 370 and not full["new"]
+    past = (now() - timedelta(hours=1)).isoformat()
+    assert (await c.patch(f"/api/ss/hits/{hid}", json={"remind_at": past})).status_code == 400
+    soon = (now() + timedelta(hours=1)).isoformat()
+    full = (await c.patch(f"/api/ss/hits/{hid}", json={
+        "stage": "agreed", "note": "Встреча у ТЦ", "remind_at": soon, "costs": {"buy": 370, "sell": 450},
+        "checklist": ["Face ID или отпечаток", "выдумка"]})).json()
+    assert full["stage"] == "agreed" and full["checklist"] == ["Face ID или отпечаток"] and full["costs"]["sell"] == 450
+    assert len((await c.get("/api/ss/hits?view=fav")).json()["items"]) == 1
+    cmp_ = (await c.get(f"/api/ss/compare?ids={hid},{items[1]['id']}")).json()
+    assert [x["price"] for x in cmp_] == [370, 390]
+    assert (await c.get(f"/api/ss/compare?ids={hid}")).status_code == 400
+    tg.clear()
+    async with db.SessionLocal() as session:
+        (await session.get(SsHit, hid)).remind_at = now() - timedelta(seconds=5)
+        await session.commit()
+    await step()
+    await step()
+    assert len(tg) == 1 and "Напоминание" in tg[0]["text"] and "Встреча у ТЦ" in tg[0]["text"]
+    # смена условий не стирает начатую покупку
+    await c.patch(f"/api/ss/searches/{sid}", json={"filters": {"price_max": 100}})
+    assert [i["id"] for i in (await c.get("/api/ss/hits")).json()["items"]] == [hid]
+    await c.patch(f"/api/ss/hits/{hid}", json={"hidden": True})
+    assert (await c.get("/api/ss/hits")).json()["items"] == []
+    conf = {"quiet_on": True, "quiet_from": "22", "quiet_to": "7:30", "digest_at": "20:00"}
+    assert (await c.put("/api/ss/settings", json=conf)).json()["quiet_to"] == "07:30"
+    assert (await c.put("/api/ss/settings", json=conf | {"digest_at": "25:00"})).status_code == 400
+    assert (await c.post(f"/api/ss/searches/{sid}/copy")).status_code == 200
+    assert (await c.delete(f"/api/ss/searches/{sid}")).status_code == 200
+
+
+async def test_other_user_sees_nothing(owner_client, site, tg):
+    await setup_user()
+    sid = await add_search()
+    site.pages[IPHONE + "sell/"] = phones(*BASE_ADS)
+    await step()
+    async with db.SessionLocal() as session:
+        other = User(email="b@example.com", password_hash="x", role="user", prefs={})
+        session.add(other)
+        await session.flush()
+        (await session.get(SsSearch, sid)).user_id = other.id
+        hid = await session.scalar(select(SsHit.id))
+        await session.commit()
+    c = owner_client
+    assert (await c.get("/api/ss/hits")).json()["items"] == []
+    for resp in (await c.get(f"/api/ss/hits/{hid}"), await c.patch(f"/api/ss/hits/{hid}", json={"favorite": True}),
+                 await c.patch(f"/api/ss/searches/{sid}", json={"paused": True}), await c.delete(f"/api/ss/searches/{sid}")):
+        assert resp.status_code == 404

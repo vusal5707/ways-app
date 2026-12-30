@@ -4,7 +4,10 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import os
+import time
+from urllib.parse import parse_qsl
 
 from cryptography.fernet import Fernet, InvalidToken
 from itsdangerous import BadSignature, SignatureExpired, TimestampSigner
@@ -71,3 +74,19 @@ def mask(value: str) -> str:
     if len(value) <= 8:
         return "••••"
     return value[:4] + "••••" + value[-4:]
+
+
+def telegram_user_id(init_data: str, bot_token: str, max_age: int = 86400) -> str | None:
+    """Кто открыл мини-приложение. Telegram подписывает данные токеном бота; чужую подпись не принимаем."""
+    fields = dict(parse_qsl(init_data, keep_blank_values=True))
+    given = fields.pop("hash", "")
+    check = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
+    secret = hmac.new(b"WebAppData", bot_token.encode(), hashlib.sha256).digest()
+    if not hmac.compare_digest(hmac.new(secret, check.encode(), hashlib.sha256).hexdigest(), given):
+        return None
+    try:
+        if time.time() - int(fields["auth_date"]) > max_age:
+            return None
+        return str(int(json.loads(fields["user"])["id"]))
+    except (KeyError, ValueError, TypeError):
+        return None

@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, select
 
 from . import publishing, ss_filters, ss_monitor, ss_parse, telegram
+from .config import settings as config
 from .models import SsAd, SsHit, SsSearch, SsSection, User, now
 from .ss_filters import money
 from .store import get_setting, put_setting
@@ -96,11 +97,33 @@ def card(ad: SsAd, hit: SsHit, s: SsSearch, body_len: int = 350) -> str:
     return text if len(text) <= 1024 or body_len <= 50 else card(ad, hit, s, body_len - 100)
 
 
+def app_url(path: str = "") -> str:
+    """Адрес мини-приложения. Telegram открывает только https."""
+    base = config.public_base_url.rstrip("/")
+    return f"{base}/ss{path}" if base.startswith("https://") else ""
+
+
+def with_app(markup: dict, text: str, path: str = "") -> dict:
+    if url := app_url(path):
+        markup["inline_keyboard"].append([{"text": text, "web_app": {"url": url}}])
+    return markup
+
+
+async def menu_button(token: str) -> None:
+    """Кнопка приложения рядом с полем ввода."""
+    if url := app_url():
+        try:
+            await telegram.call(token, "setChatMenuButton", {"menu_button": {
+                "type": "web_app", "text": "ss.lv", "web_app": {"url": url}}})
+        except telegram.TelegramError as exc:
+            log.warning("Кнопка приложения не поставлена: %s", exc)
+
+
 def card_buttons(ad: SsAd, hit: SsHit) -> dict:
     rows = telegram.keyboard([[("★ В избранном" if hit.favorite else "☆ В избранное", f"ss:fav:{hit.id}"),
                                ("🙈 Скрыть", f"ss:hide:{hit.id}")]])
     rows["inline_keyboard"].insert(0, [{"text": "Открыть на ss.lv", "url": ad.url}])
-    return rows
+    return with_app(rows, "📝 Подробнее: цена, статус, заметки", f"/ad/{hit.id}")
 
 
 def ad_line(ad: SsAd, hit: SsHit | None = None, s: SsSearch | None = None) -> str:
@@ -150,14 +173,14 @@ async def search_view(session, s: SsSearch) -> tuple[str, dict]:
 async def list_view(session, user: User) -> tuple[str, dict]:
     rows = (await session.scalars(select(SsSearch).where(SsSearch.user_id == user.id).order_by(SsSearch.id))).all()
     if not rows:
-        return HELP, telegram.keyboard([])
+        return HELP, with_app(telegram.keyboard([]), "📱 Открыть приложение")
     buttons = []
     for s in rows:
         limit = s.filters.get("price_max")
         buttons.append([(("⏸ " if s.paused else "🔎 ") + s.name[:40] + (f" · до {money(limit)}" if limit else ""),
                          f"ss:open:{s.id}")])
     return "<b>Мои поиски</b>\n\nНовый поиск: просто напишите, что искать, например " \
-           "<code>айфон 14 про до 400</code>", telegram.keyboard(buttons)
+           "<code>айфон 14 про до 400</code>", with_app(telegram.keyboard(buttons), "📱 Открыть приложение")
 
 
 # ------------------------------------------------------------------ отправка
@@ -237,6 +260,21 @@ async def deliver(session, token: str, user: User, chat: str) -> None:
                 await session.commit()
 
 
+async def reminders(session, token: str, user: User, chat: str) -> None:
+    rows = (await session.execute(select(SsHit, SsAd, SsSearch).join(SsAd, SsAd.id == SsHit.ad_id)
+                                  .join(SsSearch, SsSearch.id == SsHit.search_id)
+                                  .where(SsSearch.user_id == user.id, SsHit.remind_at <= now()).limit(10))).all()
+    for hit, ad, s in rows:
+        text = f"⏰ <b>Напоминание</b>\n\n{ad_line(ad, None, s)}"
+        if hit.stage:
+            text += f"\nСтатус: {ss_filters.STAGES[hit.stage]}"
+        if hit.note:
+            text += f"\n\n{esc(hit.note[:1000])}"
+        await telegram.send_text(token, chat, text, card_buttons(ad, hit))
+        hit.remind_at = None
+        await session.commit()
+
+
 async def alerts(session, token: str, user: User, chat: str) -> None:
     """Раз в сутки на раздел: не открывается или вдруг пустой."""
     state = await get_setting(session, "ss_state")
@@ -268,6 +306,7 @@ async def deliver_all(session, token: str) -> None:
         if not chat:
             continue
         try:
+            await reminders(session, token, user, chat)
             await deliver(session, token, user, chat)
             await alerts(session, token, user, chat)
         except telegram.TelegramError as exc:
@@ -335,7 +374,7 @@ async def draft_from(session, text: str) -> dict:
     if not q.filters["words_not"]:
         q.filters["words_not"] = list(ss_filters.STOP_WORDS[q.kind])
     name = sections[0]["name"] if len(sections) == 1 else q.model.title()
-    return {"name": name, "sections": sections, "filters": q.filters}
+    return {"name": name, "sections": sections, "filters": q.filters}  # модель задана разделом, фильтр не нужен
 
 
 async def on_text(session, token: str, user: User, chat: str, text: str) -> bool:
