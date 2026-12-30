@@ -378,6 +378,9 @@ async def on_message(session, token: str, msg: dict) -> None:
         return
     if text and await ss_bot.on_text(session, token, user, chat_id, text):
         return
+    if msg.get("voice"):
+        await ss_bot.on_voice(session, token, user, chat_id, msg["voice"])
+        return
     await telegram.send_text(token, chat_id, "Команды: /queue — очередь публикаций, /ss — поиски на ss.lv, /cancel — "
                                              "отменить ввод.\n\nЧтобы следить за ss.lv, напишите, например: айфон 14 про "
                                              "до 400")

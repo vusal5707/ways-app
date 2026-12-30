@@ -321,6 +321,7 @@ class SsAd(Base):
     city: Mapped[str] = mapped_column(String(100), default="")
     images: Mapped[list] = mapped_column(JSON, default=list)
     options: Mapped[dict] = mapped_column(JSON, default=dict)
+    ai: Mapped[dict] = mapped_column(JSON, default=dict)  # разбор ИИ: общий для всех, кто видит объявление
     active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
     detailed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)

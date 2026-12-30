@@ -56,18 +56,22 @@ export type Conf = { quiet_on: boolean; quiet_from: string; quiet_to: string; di
 export type State = {
   searches: Search[]; settings: Conf; modes: Record<Mode, string>; stages: Record<string, string>;
   checklists: Record<Kind, string[]>; fuel: Record<string, string>; gearbox: Record<string, string>; cities: string[];
-  stop_words: Record<Kind, string[]>; telegram: boolean;
+  stop_words: Record<Kind, string[]>; telegram: boolean; ai: boolean;
 };
 export type Hit = {
   id: number; search_id: number; search: string; kind: Kind; name: string; price: number | null;
   old_price: number | null; city: string; image: string; at: string; new: boolean; cheap: boolean; favorite: boolean;
   stage: string; active: boolean; url: string; remind_at: string | null;
 };
+export type Analysis = {
+  summary: string; translation: string; pros: string[]; cons: string[]; risks: string[]; photos: string;
+  questions: string[]; offer: number | null; message_lv: string; message_ru: string; price: number | null; at: string;
+};
 export type HitFull = Hit & {
   images: string[]; text: string; options: Record<string, string>; memory: number | null; year: number | null;
   mileage: number | null; engine: string; fuel: string; gearbox: string; condition: string; first_seen_at: string;
   history: { price: number; at: string }[]; note: string; checklist: string[]; costs: Record<string, number>;
-  unknown: string[]; detailed: boolean;
+  unknown: string[]; detailed: boolean; ai: Analysis | null;
 };
 export type Draft = { name: string; kind: Kind; sections: Section[]; filters: Filters };
 

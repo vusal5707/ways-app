@@ -1,4 +1,6 @@
 """Монитор ss.lv: разбор страниц, фильтры, уведомления, управление из бота. Сеть и Telegram подменены."""
+import asyncio
+import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -511,3 +513,179 @@ async def test_other_user_sees_nothing(owner_client, site, tg):
     for resp in (await c.get(f"/api/ss/hits/{hid}"), await c.patch(f"/api/ss/hits/{hid}", json={"favorite": True}),
                  await c.patch(f"/api/ss/searches/{sid}", json={"paused": True}), await c.delete(f"/api/ss/searches/{sid}")):
         assert resp.status_code == 404
+
+
+# ------------------------------------------------------------------ ИИ
+
+ANALYSIS = {"summary": "Рабочий телефон, можно ехать.", "translation": "Продаю телефон", "pros": ["чек есть"],
+            "cons": ["аккумулятор 79% <b>"], "risks": ["iCloud"], "photos": "скол на углу", "questions": ["Менялся ли экран?"],
+            "offer": 340, "message_lv": "Labdien!", "message_ru": "Здравствуйте!"}
+JPEG = b"\xff\xd8\xff" + b"0" * 20
+
+
+@pytest.fixture
+def ai(monkeypatch):
+    from app import llm, ss_ai
+    box = SimpleNamespace(calls=[], search={"search": False}, analysis=ANALYSIS, on=True)
+
+    async def ask(session, task, system, prompt, user_id=None, images=None):
+        box.calls.append((task, prompt, images))
+        answer = box.search if system == ss_ai.SEARCH_SYSTEM else box.analysis
+        if isinstance(answer, Exception):
+            raise answer
+        return llm.LLMResult(text="Вот:\n" + (answer if isinstance(answer, str) else json.dumps(answer)), provider="x", model="x")
+
+    async def available(session):
+        return box.on
+
+    async def photos(urls):
+        return [JPEG]
+    monkeypatch.setattr(llm, "ask", ask)
+    monkeypatch.setattr(ss_ai, "available", available)
+    monkeypatch.setattr(ss_ai, "photos", photos)
+    return box
+
+
+async def settle():
+    while ss_bot._tasks:
+        await asyncio.gather(*ss_bot._tasks)
+
+
+def catalogs(site):
+    link = lambda path, name: f'<a class="a_category" id="x" href="{path}">{name}</a>'  # noqa: E731
+    root = "/ru/electronics/phones/mobile-phones/"
+    site.pages[root] = "<html><body>" + link(root + "apple/", "Apple") + "</body></html>"
+    site.pages[root + "apple/"] = "<html><body>" + link(IPHONE, "iPhone 14 Pro") + "</body></html>"
+
+
+async def say(text):
+    await bot.handle_update("t", {"message": {"chat": {"id": 555, "type": "private"}, "text": text}})
+    await settle()
+
+
+async def test_ai_search_from_free_text(owner_client, site, tg, ai):
+    from app import llm
+    await setup_user()
+    catalogs(site)
+    phrase = "хочу подарить сыну четырнадцатый айфон прошку, бюджет четыреста"
+    ai.search = {"search": True, "kind": "phones", "brand": "apple", "model": "iPhone 14 Pro",
+                 "filters": {"price_max": 400, "memory": [128], "лишнее": 1}}
+    await say(phrase)
+    assert "Создать поиск" in tg[-1]["text"] and "iPhone 14 Pro" in tg[-1]["text"] and "до 400 €" in tg[-1]["text"]
+    d = (await owner_client.post("/api/ss/draft", json={"text": phrase})).json()
+    assert d["sections"][0]["path"] == IPHONE and d["filters"]["memory"] == [128] and "куплю" in d["filters"]["words_not"]
+    # понятную фразу разбираем сами, без ИИ
+    ai.calls.clear()
+    await say("айфон 14 про до 300")
+    assert ai.calls == [] and "до 300 €" in tg[-1]["text"]
+    for answer in ({"search": False}, llm.LLMError("нет денег"), "не json", {"search": True, "model": "x", "filters": {"memory": 5}}):
+        ai.search = answer
+        tg.clear()
+        await say("расскажи анекдот про кота")
+        assert len(tg) == 1 and "Создать поиск" not in tg[0]["text"]
+    ai.on = False
+    ai.calls.clear()
+    await say("расскажи анекдот про кота")
+    assert ai.calls == [] and "Команды" in tg[-1]["text"]
+
+
+async def test_voice_search(app_client, site, tg, ai, monkeypatch):
+    from app import transcribe
+    from app.models import SpendEntry
+    from app.store import set_key
+    await setup_user()
+    catalogs(site)
+    voice = {"message": {"chat": {"id": 555, "type": "private"}, "voice": {"file_id": "f", "duration": 6}}}
+    await bot.handle_update("t", voice)
+    assert "нужен ключ OpenAI" in tg[-1]["text"]
+    async with db.SessionLocal() as session:
+        await set_key(session, "openai", "sk")
+
+    async def download(token, file_id, dest, limit=0):
+        dest.write_bytes(b"ogg")
+
+    async def transcribe_file(key, path, language=None):
+        assert path.read_bytes() == b"ogg"
+        return {"segments": [{"text": "Айфон 14 про"}, {"text": "до 400."}], "words": [], "language": "ru"}
+    monkeypatch.setattr(telegram, "download", download)
+    monkeypatch.setattr(transcribe, "transcribe_file", transcribe_file)
+    await bot.handle_update("t", voice)
+    await settle()
+    assert "🎙" in tg[-2]["text"] and "Создать поиск" in tg[-1]["text"] and "до 400 €" in tg[-1]["text"]
+    async with db.SessionLocal() as session:
+        assert (await session.scalar(select(SpendEntry.amount).where(SpendEntry.service == "openai"))) > 0
+
+
+async def test_ai_analysis(owner_client, site, tg, ai):
+    from app import llm
+    await setup_user()
+    await add_search()
+    url = IPHONE + "sell/"
+    site.pages[url] = phones()
+    await step()
+    site.pages[url] = phones(("3", "iPhone", "128 GB", "б/у", "370 €"))
+    site.pages["/msg/ru/x/3.html"] = detail(text="Pārdodu telefonu")
+    tg.clear()
+    await step()
+    buttons = [b for r in tg[-1]["reply_markup"]["inline_keyboard"] for b in r]
+    press = next(b["callback_data"] for b in buttons if b.get("callback_data", "").startswith("ss:ai:"))
+    assert not any("csdd" in b.get("url", "") for b in buttons)
+    hid = int(press.split(":")[2])
+
+    async def push():
+        tg.clear()
+        await bot.handle_update("t", {"callback_query": {"id": "1", "data": press, "message": {"message_id": 1, "chat": {"id": 555}}}})
+        await settle()
+        return [m["text"] for m in tg if m["method"] == "sendMessage"]
+    ai.analysis = llm.LLMError("нет связи")
+    assert (await push()) == ["Не получилось: нет связи"]
+    ai.analysis = ANALYSIS
+    texts = await push()
+    assert len(texts) == 2 and "79% &lt;b&gt;" in texts[0] and "340 €" in texts[1] and "Labdien!" in texts[1]
+    task, prompt, images = ai.calls[-1]
+    assert task == "ss" and images == [JPEG] and "Pārdodu telefonu" in prompt and "29123456" not in prompt
+    # повторно не платим, пока цена та же
+    n = len(ai.calls)
+    full = (await owner_client.post(f"/api/ss/hits/{hid}/ai", json={})).json()
+    assert full["ai"]["offer"] == 340 and len(ai.calls) == n
+    ai.analysis = ANALYSIS | {"offer": 9000}
+    full = (await owner_client.post(f"/api/ss/hits/{hid}/ai", json={"refresh": True})).json()
+    assert full["ai"]["offer"] is None and len(ai.calls) == n + 1
+    ai.analysis = {"summary": ""}
+    assert (await owner_client.post(f"/api/ss/hits/{hid}/ai", json={"refresh": True})).status_code == 502
+    assert (await owner_client.get(f"/api/ss/hits/{hid}")).json()["ai"]["summary"]
+
+
+def test_card_buttons_for_cars():
+    car, hit = SimpleNamespace(section=GOLF, url="u"), SimpleNamespace(id=1, favorite=False)
+    flat = str(ss_bot.card_buttons(car, hit))
+    assert "e.csdd.lv" in flat and "ss:ai" not in flat
+
+
+async def test_llm_images(monkeypatch):
+    """Фото уходят каждому провайдеру в его формате; без фото запрос остаётся прежним."""
+    from app import llm, ss_ai
+    seen = {}
+
+    class Fake:
+        def __init__(self, **kw):
+            self.beta = self.messages = self.chat = self.completions = self
+
+        async def create(self, **kw):
+            seen.update(kw)
+            return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text="ок")],
+                                   choices=[SimpleNamespace(message=SimpleNamespace(content="ок"))])
+    monkeypatch.setattr(llm.anthropic, "AsyncAnthropic", Fake)
+    monkeypatch.setattr(llm.openai, "AsyncOpenAI", Fake)
+    assert await llm._anthropic("k", "m", "s", "p", [JPEG]) == "ок"
+    img, text = seen["messages"][0]["content"]
+    assert img["source"]["media_type"] == "image/jpeg" and text["text"] == "p"
+    await llm._anthropic("k", "m", "s", "p")
+    assert seen["messages"][0]["content"] == "p"
+    await llm._openai("k", "m", "s", "p", [JPEG])
+    assert seen["messages"][1]["content"][1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+    part = llm.genai_types.Part.from_bytes(data=JPEG, mime_type="image/jpeg")
+    assert part.inline_data.mime_type == "image/jpeg"
+    assert llm.image_type(b"<html>") == ""
+    assert ss_ai._photo_url("https://i.ss.lv/a.jpg") and not ss_ai._photo_url("https://evil.example/a.jpg")
+    assert not ss_ai._photo_url("https://evilss.lv/a.jpg") and not ss_ai._photo_url("http://i.ss.lv/a.jpg")

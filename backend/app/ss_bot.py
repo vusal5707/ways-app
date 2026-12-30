@@ -3,17 +3,20 @@
 Работает в том же боте, что и публикации. Все кнопки начинаются с «ss:»."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+import tempfile
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from sqlalchemy import func, select
 
-from . import publishing, ss_filters, ss_monitor, ss_parse, telegram
+from . import db, publishing, ss_ai, ss_filters, ss_monitor, ss_parse, telegram, transcribe
 from .config import settings as config
-from .models import SsAd, SsHit, SsSearch, SsSection, User, now
+from .models import SpendEntry, SsAd, SsHit, SsSearch, SsSection, User, now
 from .ss_filters import money
-from .store import get_setting, put_setting
+from .store import get_key, get_setting, put_setting, stopped
 
 log = logging.getLogger("ways.ss.bot")
 esc = telegram.esc
@@ -24,7 +27,7 @@ BURST = 6           # больше стольких новых объявлен�
 STATE_TTL = timedelta(hours=1)
 HELP = ("🔎 <b>Монитор ss.lv</b>\n\nНапишите, что искать, обычными словами:\n"
         "• <code>айфон 14 про 128 до 400</code>\n• <code>гольф дизель от 2003 года до 1000</code>\n"
-        "или пришлите ссылку на раздел ss.lv.\n\n/ss — мои поиски\n/fav — избранное\n/quiet — тихие часы и сводка")
+        "или пришлите ссылку на раздел ss.lv. Можно и голосом.\n\n/ss — мои поиски\n/fav — избранное\n/quiet — тихие часы и сводка")
 
 
 def settings(user: User) -> dict:
@@ -119,10 +122,17 @@ async def menu_button(token: str) -> None:
             log.warning("Кнопка приложения не поставлена: %s", exc)
 
 
-def card_buttons(ad: SsAd, hit: SsHit) -> dict:
+CSDD_URL = "https://e.csdd.lv/"
+
+
+def card_buttons(ad: SsAd, hit: SsHit, ai: bool = False) -> dict:
     rows = telegram.keyboard([[("★ В избранном" if hit.favorite else "☆ В избранное", f"ss:fav:{hit.id}"),
                                ("🙈 Скрыть", f"ss:hide:{hit.id}")]])
     rows["inline_keyboard"].insert(0, [{"text": "Открыть на ss.lv", "url": ad.url}])
+    if ai:
+        rows["inline_keyboard"].append([{"text": "🤖 Разбор и торг", "callback_data": f"ss:ai:{hit.id}"}])
+    if ss_filters.kind_of(ad.section) == "cars":
+        rows["inline_keyboard"].append([{"text": "🚗 Проверить пробег на CSDD", "url": CSDD_URL}])
     return with_app(rows, "📝 Подробнее: цена, статус, заметки", f"/ad/{hit.id}")
 
 
@@ -185,8 +195,8 @@ async def list_view(session, user: User) -> tuple[str, dict]:
 
 # ------------------------------------------------------------------ отправка
 
-async def send_card(token: str, chat: str, ad: SsAd, hit: SsHit, s: SsSearch) -> None:
-    text, markup = card(ad, hit, s), card_buttons(ad, hit)
+async def send_card(token: str, chat: str, ad: SsAd, hit: SsHit, s: SsSearch, ai: bool = False) -> None:
+    text, markup = card(ad, hit, s), card_buttons(ad, hit, ai)
     if ad.images:
         try:
             await telegram.call(token, "sendPhoto", {"chat_id": chat, "photo": ad.images[0], "caption": text[:1024],
@@ -216,6 +226,7 @@ async def baseline_done(session, token: str, user: User, chat: str, s: SsSearch)
 
 async def deliver(session, token: str, user: User, chat: str) -> None:
     quiet = is_quiet(user)
+    ai = await ss_ai.available(session)
     searches = (await session.scalars(select(SsSearch).where(SsSearch.user_id == user.id, SsSearch.paused.is_(False))
                                       .order_by(SsSearch.id))).all()
     for s in searches:
@@ -246,7 +257,7 @@ async def deliver(session, token: str, user: User, chat: str) -> None:
         single = s.mode == "instant" and len(batch) <= BURST or batch is urgent
         if single:
             for hit, ad in batch[:BURST]:
-                await send_card(token, chat, ad, hit, s)
+                await send_card(token, chat, ad, hit, s, ai)
                 hit.status, hit.sent_at = "sent", now()
                 await session.commit()
         else:
@@ -270,7 +281,7 @@ async def reminders(session, token: str, user: User, chat: str) -> None:
             text += f"\nСтатус: {ss_filters.STAGES[hit.stage]}"
         if hit.note:
             text += f"\n\n{esc(hit.note[:1000])}"
-        await telegram.send_text(token, chat, text, card_buttons(ad, hit))
+        await telegram.send_text(token, chat, text, card_buttons(ad, hit, await ss_ai.available(session)))
         hit.remind_at = None
         await session.commit()
 
@@ -367,7 +378,10 @@ async def draft_from(session, text: str) -> dict:
         # слова рядом со ссылкой уточняют модель внутри раздела
         return {"name": (q.model or name).title()[:120], "sections": [{"path": path, "name": name.title()}],
                 "filters": ss_filters.clean(q.filters | {"model": q.model})}
-    q = ss_filters.parse_query(text)
+    return await draft_query(session, ss_filters.parse_query(text))
+
+
+async def draft_query(session, q: ss_filters.Query) -> dict:
     sections, problem = await ss_monitor.resolve(session, q)
     if not sections:
         raise ValueError(problem)
@@ -375,6 +389,85 @@ async def draft_from(session, text: str) -> dict:
         q.filters["words_not"] = list(ss_filters.STOP_WORDS[q.kind])
     name = sections[0]["name"] if len(sections) == 1 else q.model.title()
     return {"name": name, "sections": sections, "filters": q.filters}  # модель задана разделом, фильтр не нужен
+
+
+def has_link(text: str) -> bool:
+    return bool(re.search(r"ss\.(?:lv|com)/", text, re.I))
+
+
+async def smart_draft(session, user_id: int, text: str) -> dict | None:
+    """Черновик через ИИ. None — человек не просил ничего искать."""
+    q = await ss_ai.understand(session, text, user_id)
+    return await draft_query(session, q) if q else None
+
+
+_tasks: set[asyncio.Task] = set()
+
+
+def later(token: str, chat: str, work) -> None:
+    """ИИ отвечает долго, а бот читает сообщения по одному. Поэтому работа идёт отдельно, со своей сессией базы."""
+    async def run() -> None:
+        async with db.SessionLocal() as session:
+            try:
+                try:
+                    await work(session)
+                except (ss_ai.AiError, transcribe.TranscribeError, ss_parse.SsError, ValueError) as exc:
+                    await telegram.send_text(token, chat, f"Не получилось: {esc(str(exc))}")
+            except telegram.TelegramError as exc:
+                log.warning("Telegram: %s", exc)
+            except Exception:
+                log.exception("Монитор ss.lv: сбой ИИ")
+
+    task = asyncio.create_task(run())
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+
+
+async def on_voice(session, token: str, user: User, chat: str, voice: dict) -> None:
+    key = await get_key(session, "openai")
+    if not key or await stopped(session):
+        await telegram.send_text(token, chat, "Голос пока не распознаю: " + (
+            "включён «Стоп всё»." if key else "нужен ключ OpenAI (сайт → Админка → Ключи).") + " Напишите текстом.")
+        return
+    seconds = int(voice.get("duration") or 0)
+    if seconds > 60:
+        await telegram.send_text(token, chat, "Слишком длинно. Скажите, что искать, за минуту или короче.")
+        return
+    user_id = user.id
+
+    async def work(s) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "voice.ogg"
+            await telegram.download(token, voice["file_id"], path)
+            result = await transcribe.transcribe_file(key, path)
+        s.add(SpendEntry(user_id=user_id, service="openai", model=transcribe.MODEL, amount=transcribe.cost(seconds),
+                         note="ss.lv: голосовой поиск"))
+        await s.commit()
+        text = " ".join(x["text"] for x in result["segments"]).strip()[:500]
+        if not text:
+            await telegram.send_text(token, chat, "Ничего не расслышал. Повторите или напишите текстом.")
+            return
+        await telegram.send_text(token, chat, f"🎙 {esc(text)}")
+        if text.startswith("/") or not await on_text(s, token, await s.get(User, user_id), chat, text):
+            await telegram.send_text(token, chat, HELP)
+
+    later(token, chat, work)
+
+
+def ai_texts(ad: SsAd, r: dict, s: SsSearch) -> list[str]:
+    """Разбор двумя сообщениями: в одно (4096 знаков) перевод и тексты продавцу не всегда помещаются."""
+    def block(title: str, items: list[str]) -> str:
+        return f"<b>{title}</b>\n" + "\n".join(f"• {esc(x[:140])}" for x in items) if items else ""
+
+    first = [f"🤖 <b>{esc(ad_name(ad, s))}</b>, {money(ad.price)}", esc(r["summary"][:500]), block("Плюсы", r["pros"]),
+             block("Минусы", r["cons"]), block("Проверить", r["risks"]),
+             f"<b>На фото</b>\n{esc(r['photos'][:400])}" if r["photos"] else "", block("Спросить", r["questions"])]
+    second = [f"<b>Перевод</b>\n{esc(r['translation'][:1500])}" if r["translation"] else "",
+              f"💶 Начните торг с <b>{money(r['offer'])}</b>" if r["offer"] else "",
+              *(f"<b>Продавцу {name}</b> (нажмите, чтобы скопировать)\n<code>{esc(r[k][:700])}</code>"
+                for k, name in (("message_lv", "по-латышски"), ("message_ru", "по-русски")) if r[k])]
+    second = [x for x in second if x]
+    return ["\n\n".join(x for x in first if x)] + (["\n\n".join(second)] if second else [])
 
 
 async def on_text(session, token: str, user: User, chat: str, text: str) -> bool:
@@ -407,12 +500,36 @@ async def on_text(session, token: str, user: User, chat: str, text: str) -> bool
         except ValueError as exc:
             await telegram.send_text(token, chat, f"{esc(str(exc))}\nПопробуйте ещё раз или /cancel")
         return True
-    if not looks_like_search(text):
+    problem = HELP
+    if looks_like_search(text):
+        try:
+            await propose(session, token, chat, await draft_from(session, text))
+            return True
+        except ss_parse.SsError as exc:
+            await telegram.send_text(token, chat, esc(str(exc)))
+            return True
+        except ValueError as exc:
+            problem = esc(str(exc))
+            if has_link(text) or not await ss_ai.available(session):
+                await telegram.send_text(token, chat, problem)
+                return True
+    elif not 2 <= len(text.split()) <= 80 or not await ss_ai.available(session):
         return False
-    try:
-        await propose(session, token, chat, await draft_from(session, text))
-    except (ValueError, ss_parse.SsError) as exc:
-        await telegram.send_text(token, chat, esc(str(exc)))
+    user_id = user.id
+
+    async def work(s) -> None:
+        try:
+            draft = await smart_draft(s, user_id, text)
+        except ss_ai.AiError as exc:
+            log.info("ИИ не помог с поиском: %s", exc)
+            await telegram.send_text(token, chat, problem if problem != HELP else esc(str(exc)))
+            return
+        if draft:
+            await propose(s, token, chat, draft)
+        else:
+            await telegram.send_text(token, chat, problem)
+
+    later(token, chat, work)
     return True
 
 
@@ -491,13 +608,25 @@ async def on_callback(session, token: str, user: User, chat: str, cb: dict) -> N
     async def show(text: str, markup: dict) -> None:
         await telegram.edit(token, chat, mid, text, markup, is_media=bool(message.get("photo")))
 
-    if action in ("fav", "hide"):
+    if action in ("fav", "hide", "ai"):
         hit = await session.get(SsHit, key)
         s = await session.get(SsSearch, hit.search_id) if hit else None
         if s is None or s.user_id != user.id:
             await telegram.answer(token, cb["id"], "Объявление недоступно")
             return
         ad = await session.get(SsAd, hit.ad_id)
+        if action == "ai":
+            await telegram.answer(token, cb["id"], "Разбираю объявление, это займёт до минуты")
+            ad_id, search_id, user_id = ad.id, s.id, user.id
+
+            async def work(own) -> None:
+                item = await own.get(SsAd, ad_id)
+                result = await ss_ai.analyze(own, item, user_id)
+                for part in ai_texts(item, result, await own.get(SsSearch, search_id)):
+                    await telegram.send_text(token, chat, part)
+
+            later(token, chat, work)
+            return
         if action == "fav":
             hit.favorite, hit.updated_at = not hit.favorite, now()
             reply = "Добавлено в избранное" if hit.favorite else "Убрано из избранного"
@@ -511,7 +640,7 @@ async def on_callback(session, token: str, user: User, chat: str, cb: dict) -> N
         await session.commit()
         await telegram.answer(token, cb["id"], reply)
         if action == "fav":
-            await show(card(ad, hit, s), card_buttons(ad, hit))
+            await show(card(ad, hit, s), card_buttons(ad, hit, await ss_ai.available(session)))
         else:
             try:
                 await telegram.call(token, "deleteMessage", {"chat_id": chat, "message_id": mid})

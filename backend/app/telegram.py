@@ -98,6 +98,21 @@ async def edit(token: str, chat_id: str | int, message_id: int, text: str, marku
             raise
 
 
+async def download(token: str, file_id: str, dest: Path, limit: int = 5 * 1024 * 1024) -> None:
+    info = await call(token, "getFile", {"file_id": file_id})
+    path = info.get("file_path") if isinstance(info, dict) else None
+    if not path or (info.get("file_size") or 0) > limit:
+        raise TelegramError("Telegram: файл недоступен или слишком большой")
+    async with httpx.AsyncClient(timeout=60) as client:
+        try:
+            resp = await client.get(f"{API}/file/bot{token}/{path}")
+        except httpx.HTTPError as exc:  # в тексте ошибки httpx есть адрес с токеном, его не показываем
+            raise TelegramError(f"Telegram: файл не скачался ({exc.__class__.__name__})") from None
+    if resp.status_code != 200 or len(resp.content) > limit:
+        raise TelegramError(f"Telegram: файл не скачался ({resp.status_code})")
+    dest.write_bytes(resp.content)
+
+
 async def answer(token: str, callback_id: str, text: str = "") -> None:
     try:
         await call(token, "answerCallbackQuery", {"callback_query_id": callback_id, "text": text[:200]})

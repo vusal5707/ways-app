@@ -9,7 +9,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import ss_bot, ss_filters, ss_monitor, ss_parse
+from .. import ss_ai, ss_bot, ss_filters, ss_monitor, ss_parse
 from ..bot import user_by_chat
 from ..db import get_session
 from ..models import SsAd, SsHit, SsSearch, SsSection, User, now
@@ -78,7 +78,7 @@ async def state(user: User = Depends(ss_user), session: AsyncSession = Depends(g
     return {"searches": await searches_view(session, user), "settings": ss_bot.settings(user),
             "modes": ss_filters.MODES, "stages": ss_filters.STAGES, "checklists": ss_filters.CHECKLISTS,
             "fuel": ss_filters.FUEL_NAMES, "gearbox": ss_filters.GEARBOX_NAMES, "cities": list(ss_filters.CITIES),
-            "stop_words": ss_filters.STOP_WORDS,
+            "stop_words": ss_filters.STOP_WORDS, "ai": await ss_ai.available(session),
             "telegram": bool(((user.prefs or {}).get("telegram") or {}).get("chat_id")
                              and await get_key(session, "telegram"))}
 
@@ -164,7 +164,17 @@ class DraftIn(BaseModel):
 async def draft(data: DraftIn, user: User = Depends(ss_user), session: AsyncSession = Depends(get_session)):
     """«айфон 14 про до 400» или ссылка на раздел → заполненная форма."""
     try:
-        d = await ss_bot.draft_from(session, data.text)
+        try:
+            d = await ss_bot.draft_from(session, data.text)
+        except ValueError as exc:
+            if ss_bot.has_link(data.text) or not await ss_ai.available(session):
+                raise
+            try:
+                d = await ss_bot.smart_draft(session, user.id, data.text)
+            except ss_ai.AiError as ai_exc:
+                raise ValueError(str(ai_exc)) from None
+            if d is None:
+                raise exc
     except ValueError as exc:
         raise bad(exc) from None
     except ss_parse.SsError as exc:
@@ -251,7 +261,8 @@ async def detail_view(session: AsyncSession, hit: SsHit, ad: SsAd, s: SsSearch) 
         "gearbox": ss_filters.GEARBOX_NAMES.get(ad.gearbox, ""), "condition": ad.condition,
         "first_seen_at": iso(ad.first_seen_at), "history": await ss_monitor.price_history(session, ad.id),
         "note": hit.note, "checklist": hit.checklist or [], "costs": hit.costs or {},
-        "unknown": ss_filters.unknown(ad, s.filters), "detailed": ad.detailed_at is not None}
+        "unknown": ss_filters.unknown(ad, s.filters), "detailed": ad.detailed_at is not None,
+        "ai": ad.ai or None}
 
 
 @router.get("/hits/{hit_id}")
@@ -261,6 +272,20 @@ async def hit_detail(hit_id: int, user: User = Depends(ss_user), session: AsyncS
         await ss_monitor.load_detail(session, ad)
     hit.seen = True
     await session.commit()
+    return await detail_view(session, hit, ad, s)
+
+
+class AiIn(BaseModel):
+    refresh: bool = False
+
+
+@router.post("/hits/{hit_id}/ai")
+async def hit_ai(hit_id: int, data: AiIn, user: User = Depends(ss_user), session: AsyncSession = Depends(get_session)):
+    hit, ad, s = await own_hit(session, user, hit_id)
+    try:
+        await ss_ai.analyze(session, ad, user.id, data.refresh)
+    except ss_ai.AiError as exc:
+        raise bad(exc, 502) from None
     return await detail_view(session, hit, ad, s)
 
 

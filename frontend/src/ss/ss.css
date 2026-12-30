@@ -130,3 +130,9 @@
 .ssm .cmp .im { width: 94px; height: 80px; }
 .ssm .chart { width: 100%; height: auto; display: block; margin-top: 8px; font-weight: 500; font-size: 13px; }
 @media (prefers-reduced-motion: reduce) { .ssm * { transition: none !important; } }
+
+.ssm .ai-b { margin-top: 14px; }
+.ssm .ai-b ul { margin: 4px 0 0; padding-left: 18px; list-style: disc; }
+.ssm .ai-b li { margin-top: 3px; }
+.ssm .ai .good { color: var(--gr); }
+.ssm .ai .warn { color: var(--or); }

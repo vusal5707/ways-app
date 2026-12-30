@@ -191,13 +191,18 @@ async def load_detail(session, ad: SsAd) -> bool:
     return True
 
 
+def peer_prices(ad: SsAd, others: list[SsAd]) -> list[int]:
+    """Цены похожих: та же память и близкий год."""
+    return [a.price for a in others if a.id != ad.id and a.price and not a.price_note
+            and (not ad.memory or not a.memory or a.memory == ad.memory)
+            and (not ad.year or not a.year or abs(a.year - ad.year) <= 3)]
+
+
 def too_cheap(ad: SsAd, others: list[SsAd]) -> bool:
     """Цена меньше 45% медианы похожих. Это подсказка, а не вывод: похожих нужно хотя бы пять."""
     if ad.price is None or ad.price_note:
         return False
-    same = [a.price for a in others if a.id != ad.id and a.price and not a.price_note
-            and (not ad.memory or not a.memory or a.memory == ad.memory)
-            and (not ad.year or not a.year or abs(a.year - ad.year) <= 3)]
+    same = peer_prices(ad, others)
     return len(same) >= 5 and ad.price < statistics.median(same) * 0.45
 
 

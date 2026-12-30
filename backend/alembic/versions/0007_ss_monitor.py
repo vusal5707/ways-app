@@ -34,6 +34,7 @@ def upgrade() -> None:
     sa.Column('city', sa.String(length=100), nullable=False),
     sa.Column('images', sa.JSON(), nullable=False),
     sa.Column('options', sa.JSON(), nullable=False),
+    sa.Column('ai', sa.JSON(), nullable=False),
     sa.Column('active', sa.Boolean(), nullable=False),
     sa.Column('detailed_at', sa.DateTime(timezone=True), nullable=True),
     sa.Column('first_seen_at', sa.DateTime(timezone=True), nullable=False),

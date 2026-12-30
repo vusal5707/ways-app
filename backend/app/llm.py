@@ -2,6 +2,7 @@
 и запасной вариант на случай сбоя."""
 from __future__ import annotations
 
+import base64
 import logging
 from dataclasses import dataclass
 
@@ -31,12 +32,29 @@ class LLMResult:
     used_fallback: bool = False
 
 
-async def _anthropic(key: str, model: str, system: str, prompt: str) -> str:
+def image_type(data: bytes) -> str:
+    """Тип картинки по первым байтам: расширению и заголовкам чужого сайта не верим."""
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return ""
+
+
+def _b64(data: bytes) -> str:
+    return base64.standard_b64encode(data).decode()
+
+
+async def _anthropic(key: str, model: str, system: str, prompt: str, images: list[bytes] | None = None) -> str:
     client = anthropic.AsyncAnthropic(api_key=key)
+    content = [{"type": "image", "source": {"type": "base64", "media_type": image_type(x), "data": _b64(x)}}
+               for x in images or []] + [{"type": "text", "text": prompt}]
     try:
         resp = await client.beta.messages.create(
             model=model, max_tokens=16000, system=system,
-            messages=[{"role": "user", "content": prompt}],
+            messages=[{"role": "user", "content": content if images else prompt}],
             # если модель откажет по правилам безопасности, сервер сам повторит запрос на запасной модели
             betas=["server-side-fallback-2026-07-01"], extra_body={"fallbacks": "default"},
         )
@@ -55,11 +73,14 @@ async def _anthropic(key: str, model: str, system: str, prompt: str) -> str:
     return "".join(b.text for b in resp.content if b.type == "text").strip()
 
 
-async def _openai(key: str, model: str, system: str, prompt: str) -> str:
+async def _openai(key: str, model: str, system: str, prompt: str, images: list[bytes] | None = None) -> str:
     client = openai.AsyncOpenAI(api_key=key)
+    content = [{"type": "text", "text": prompt}] + [
+        {"type": "image_url", "image_url": {"url": f"data:{image_type(x)};base64,{_b64(x)}"}} for x in images or []]
     try:
         resp = await client.chat.completions.create(
-            model=model, messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}])
+            model=model, messages=[{"role": "system", "content": system},
+                                   {"role": "user", "content": content if images else prompt}])
     except openai.AuthenticationError as exc:
         raise LLMError("GPT: ключ не принят") from exc
     except openai.NotFoundError as exc:
@@ -73,11 +94,12 @@ async def _openai(key: str, model: str, system: str, prompt: str) -> str:
     return (resp.choices[0].message.content or "").strip() if resp.choices else ""
 
 
-async def _gemini(key: str, model: str, system: str, prompt: str) -> str:
+async def _gemini(key: str, model: str, system: str, prompt: str, images: list[bytes] | None = None) -> str:
     client = genai.Client(api_key=key)
+    parts = [genai_types.Part.from_bytes(data=x, mime_type=image_type(x)) for x in images or []] + [prompt]
     try:
         resp = await client.aio.models.generate_content(
-            model=model, contents=prompt, config=genai_types.GenerateContentConfig(system_instruction=system))
+            model=model, contents=parts if images else prompt, config=genai_types.GenerateContentConfig(system_instruction=system))
     except Exception as exc:  # noqa: BLE001 — у SDK Gemini разные классы ошибок
         raise LLMError(f"Gemini: {str(exc)[:300]}") from exc
     return (resp.text or "").strip()
@@ -86,7 +108,8 @@ async def _gemini(key: str, model: str, system: str, prompt: str) -> str:
 CALL = {"anthropic": _anthropic, "openai": _openai, "gemini": _gemini}
 
 
-async def run(session: AsyncSession, provider: str, model: str, system: str, prompt: str) -> str:
+async def run(session: AsyncSession, provider: str, model: str, system: str, prompt: str,
+              images: list[bytes] | None = None) -> str:
     if provider not in CALL:
         raise LLMError("Неизвестный провайдер ИИ")
     if not model:
@@ -94,10 +117,11 @@ async def run(session: AsyncSession, provider: str, model: str, system: str, pro
     key = await get_key(session, provider)
     if not key:
         raise LLMError(f"Нет ключа для {provider} — добавьте его в админке, раздел «Ключи»")
-    return await CALL[provider](key, model, system, prompt)
+    return await CALL[provider](key, model, system, prompt, images)
 
 
-async def ask(session: AsyncSession, task: str, system: str, prompt: str, user_id: int | None = None) -> LLMResult:
+async def ask(session: AsyncSession, task: str, system: str, prompt: str, user_id: int | None = None,
+              images: list[bytes] | None = None) -> LLMResult:
     """Запрос по настройкам задачи: основная модель, при ошибке — запасная."""
     if task not in LLM_TASKS:
         raise LLMError("Неизвестная задача")
@@ -108,7 +132,7 @@ async def ask(session: AsyncSession, task: str, system: str, prompt: str, user_i
     errors = []
     for provider, model, fallback in attempts:
         try:
-            text = await run(session, provider, model, system, prompt)
+            text = await run(session, provider, model, system, prompt, images)
         except LLMError as exc:
             errors.append(str(exc))
             log.warning("ИИ %s/%s: %s", provider, model, exc)

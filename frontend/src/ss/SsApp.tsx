@@ -553,6 +553,12 @@ function Ad({ st }: { st: State }) {
           {change !== 0 && <span className={change < 0 ? "tag g" : "tag o"}>{change < 0 ? "−" : "+"}{money(Math.abs(change))}</span>}</div>
           {h.history.length > 1 ? <PriceChart history={h.history} /> : <div className="mut" style={{ marginTop: 6 }}>С {day(h.history[0].at)} цена не менялась</div>}</div>
       )}
+      {(st.ai || h.ai) && <Analysis h={h} on={st.ai} done={(d) => qc.setQueryData(key, d)} />}
+      {h.kind === "cars" && (
+        <div className="c"><span className="lb">Проверка на CSDD</span>
+          <div className="mut">Нужен номер машины: спросите его у продавца. Пробег с каждого техосмотра виден бесплатно после входа в e-CSDD, срок техосмотра виден и без входа.</div>
+          <div className="two" style={{ marginTop: 12 }}><Out href="https://e.csdd.lv/">Пробег</Out><Out href="https://e.csdd.lv/chkta">Техосмотр</Out></div></div>
+      )}
       <div className="c"><span className="lb">Статус покупки</span>
         <Chips options={Object.entries(st.stages)} value={h.stage ? [h.stage] : []} onChange={(v) => upd.mutate({ stage: v.find((x) => x !== h.stage) ?? "" })} />
         <label className="lb" style={{ marginTop: 14 }} htmlFor="ssm-note">Заметка</label>
@@ -573,6 +579,46 @@ function Ad({ st }: { st: State }) {
       </details>
       <Resale h={h} save={(costs) => upd.mutate({ costs })} />
     </Screen>
+  );
+}
+
+function Out({ href, children }: { href: string; children: string }) {
+  return <a className="btn sec sm" href={href} target="_blank" rel="noreferrer"
+            onClick={(e) => { const tg = window.Telegram?.WebApp; if (tg) { e.preventDefault(); tg.openLink(href); } }}>{children}</a>;
+}
+
+function Analysis({ h, on, done }: { h: HitFull; on: boolean; done: (d: HitFull) => void }) {
+  const run = useMutation({
+    mutationFn: (refresh: boolean) => ss<HitFull>(`/hits/${h.id}/ai`, { method: "POST", json: { refresh } }), onSuccess: done, onError: fail,
+  });
+  const copy = (text: string) => navigator.clipboard.writeText(text).then(() => showToast("Скопировано"), () => showToast("Не скопировалось: выделите текст вручную"));
+  const a = h.ai;
+  const wait = <div className="mut" role="status" style={{ marginTop: 10 }}>Читаю описание и фото. Это займёт до минуты.</div>;
+  if (!a) return (
+    <div className="c"><span className="lb">Разбор ИИ</span>
+      <div className="mut" style={{ marginBottom: 12 }}>Перевод, плюсы и минусы, что видно на фото, вопросы продавцу и текст для торга.</div>
+      <button className="btn sec sm" style={{ width: "100%" }} disabled={run.isPending} onClick={() => run.mutate(false)}>{run.isPending ? "Разбираю…" : "Разобрать объявление"}</button>
+      {run.isPending && wait}</div>
+  );
+  const list = (title: string, items: string[], tone = "") => !!items.length && (
+    <div className="ai-b"><b className={tone}>{title}</b><ul>{items.map((x) => <li key={x}>{x}</li>)}</ul></div>);
+  return (
+    <div className="c ai"><div className="between"><span className="lb" style={{ margin: 0 }}>Разбор ИИ</span>
+      {on && <button className="link" disabled={run.isPending} onClick={() => run.mutate(true)}>{run.isPending ? "Обновляю…" : "Обновить"}</button>}</div>
+      {run.isPending && wait}
+      {a.price !== h.price && <div className="mut" style={{ marginTop: 8 }}>Цена с тех пор изменилась: разбор сделан при {money(a.price)}.</div>}
+      <div className="txt" style={{ marginTop: 8 }}>{a.summary}</div>
+      {list("Плюсы", a.pros, "good")}{list("Минусы", a.cons, "warn")}{list("Проверить", a.risks)}
+      {a.photos && <div className="ai-b"><b>На фото</b><div>{a.photos}</div></div>}
+      {list("Спросить у продавца", a.questions)}
+      {a.translation && <details style={{ marginTop: 14 }}><summary>Перевод описания</summary><div className="txt" style={{ marginTop: 8 }}>{a.translation}</div></details>}
+      {(a.message_lv || a.message_ru) && (
+        <details style={{ marginTop: 14 }}><summary>Написать продавцу{a.offer ? `: предложить ${money(a.offer)}` : ""}</summary>
+          {([["По-латышски", a.message_lv], ["По-русски", a.message_ru]] as const).filter(([, t]) => t).map(([label, t]) => (
+            <div key={label} className="ai-b"><div className="between"><b>{label}</b><button className="link" onClick={() => copy(t)}>Скопировать</button></div>
+              <div className="txt">{t}</div></div>))}</details>)}
+      <div className="mut" style={{ marginTop: 12 }}>ИИ может ошибаться. Перед покупкой проверьте всё сами.</div>
+    </div>
   );
 }
 
